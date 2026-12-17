@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { api, fileUrl } from './lib/api';
+import { api, fileUrl, setApiBase } from './lib/api';
+import { findApp } from './lib/localApp';
 import { looksLikeYouTube } from './lib/utils';
 import { isAudio, isKey, parseKey, pickQuality, qualitiesFor, resolveFormat } from './lib/quality';
 import type { Format, Job, Prefs, Result } from './types';
@@ -59,6 +60,8 @@ async function saveToDisk(job: Job, again = false): Promise<void> {
 
 /** True inside the YouTubeBitcoin desktop app (it sets this in its user agent). */
 export const IS_DESKTOP = navigator.userAgent.includes('YouTubeBitcoinDesktop');
+/** The page is served from this computer (start.bat or the desktop app), so no separate app is needed. */
+const IS_LOCAL_PAGE = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 let appPromptShown = false;
 
 let toastId = 0;
@@ -94,9 +97,10 @@ interface State {
   /** State of the real format list of the current video: idle (none / playlist), loading, ready or error (retry). */
   formats: 'idle' | 'loading' | 'ready' | 'error';
   formatsError: string | null;
-  formatsCode: string | null;
-  appPrompt: boolean;
-  setAppPrompt: (open: boolean) => void;
+  appBase: string; // desktop app's address while this page is using it, '' otherwise
+  appPrompt: 'install' | 'open' | null;
+  setAppPrompt: (mode: 'install' | 'open' | null) => void;
+  connectApp: () => Promise<boolean>;
   loadFormats: (refresh?: boolean) => Promise<void>;
   retryFormats: () => Promise<void>;
   analyze: (raw: string) => Promise<void>;
@@ -150,9 +154,22 @@ export const useStore = create<State>((set, get) => {
     },
 
     url: '', setUrl: (url) => set({ url }),
-    analyzing: false, result: null, formats: 'idle', formatsError: null, formatsCode: null,
-    appPrompt: false,
-    setAppPrompt: (open) => set({ appPrompt: open }),
+    analyzing: false, result: null, formats: 'idle', formatsError: null,
+    appBase: '',
+    appPrompt: null,
+    setAppPrompt: (mode) => set({ appPrompt: mode }),
+    connectApp: async () => {
+      // Only a public website can use a separately installed app; the app itself and a local server already are the app.
+      if (IS_DESKTOP || IS_LOCAL_PAGE) return false;
+      const found = await findApp();
+      if (found) {
+        writeLS('YouTubeBitcoin.appInstalled', '1');
+        if (get().appBase !== found) { setApiBase(found); set({ appBase: found, jobs: [] }); }
+        return true;
+      }
+      if (get().appBase) { setApiBase(''); set({ appBase: '', jobs: [] }); } // the app was closed: back to the website's server
+      return false;
+    },
     analyze: async (raw) => {
       const url = raw.trim();
       aborter?.abort();
@@ -166,6 +183,12 @@ export const useStore = create<State>((set, get) => {
       const seq = ++analyzeSeq;
       aborter = new AbortController();
       set({ analyzing: true, result: null, formats: 'idle', formatsError: null });
+      // Use the desktop app when it is running; otherwise offer it once per visit (install, or "open it" if it was installed before).
+      if (!(await get().connectApp()) && !IS_DESKTOP && !IS_LOCAL_PAGE && !appPromptShown) {
+        appPromptShown = true;
+        set({ appPrompt: readLS('YouTubeBitcoin.appInstalled') ? 'open' : 'install' });
+      }
+      if (seq !== analyzeSeq) return;
       const hit = recent.get(url);
       if (hit && Date.now() - hit.at < 5 * 60_000) { set({ result: hit.info, analyzing: false, formats: 'ready' }); return; }
       try {
@@ -201,10 +224,7 @@ export const useStore = create<State>((set, get) => {
           get().toast('error', (e as Error).message);
         } else {
           // Temporary problem: say so next to the dropdown and keep Download blocked until a retry works.
-          const code = (e as { code?: string }).code ?? null;
-          set({ formats: 'error', formatsError: (e as Error).message || 'Couldn’t load the available qualities.', formatsCode: code });
-          // YouTube blocks the website's server: offer the desktop app once per visit (it downloads from the user's own connection).
-          if (code === 'bot' && !IS_DESKTOP && !appPromptShown) { appPromptShown = true; set({ appPrompt: true }); }
+          set({ formats: 'error', formatsError: (e as Error).message || 'Couldn’t load the available qualities.' });
         }
       }
     },

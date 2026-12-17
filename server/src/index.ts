@@ -42,7 +42,24 @@ async function main() {
 
   const app = Fastify({ logger: { level: 'info' }, bodyLimit: 100_000, trustProxy: config.trustProxy });
 
-  await app.register(cors, { origin: (origin, cb) => cb(null, !origin || config.corsOrigins.includes(origin)) });
+  // The website (another origin) may talk to the desktop app on this computer. Chrome asks for this header on the
+  // CORS preflight before it lets a public https page reach 127.0.0.1 ("Private Network Access").
+  app.addHook('onRequest', async (req, reply) => {
+    if (req.method === 'OPTIONS' && req.headers['access-control-request-private-network'] === 'true') {
+      reply.header('Access-Control-Allow-Private-Network', 'true');
+    }
+  });
+  // Other websites must not be able to start downloads or write files here: state-changing calls need an allowed Origin.
+  app.addHook('onRequest', async (req) => {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || !req.url.startsWith('/api/')) return;
+    const origin = req.headers.origin;
+    if (!origin) return; // not a browser cross-site request (the extension, curl)
+    let sameHost = false;
+    try { sameHost = new URL(origin).host === req.headers.host; } catch { /* malformed */ }
+    if (!sameHost && !config.corsOrigins.includes(origin)) throw new HttpError(403, 'This origin is not allowed.');
+  });
+
+  await app.register(cors, { methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], origin: (origin, cb) => cb(null, !origin || config.corsOrigins.includes(origin)) });
   await app.register(rateLimit, { max: 600, timeWindow: '1 minute' });
 
   app.addHook('onSend', async (_req, reply) => {
@@ -136,7 +153,7 @@ async function main() {
     return { ok: true };
   });
 
-  app.get('/api/health', async () => ({ ok: true, ytdlp: tools.version, ffmpeg: !!tools.ffmpeg, active: dl.activeCount(), saveToFolder: config.saveToFolder, cookies: !!tools.cookies, cookiesProblem: tools.cookiesProblem || undefined, proxy: !!config.proxyUrl }));
+  app.get('/api/health', async () => ({ ok: true, ytdlp: tools.version, ffmpeg: !!tools.ffmpeg, active: dl.activeCount(), saveToFolder: config.saveToFolder, ...(config.desktop ? { app: 'YouTubeBitcoin-Desktop' } : {}), cookies: !!tools.cookies, cookiesProblem: tools.cookiesProblem || undefined, proxy: !!config.proxyUrl }));
 
   /* ---------- files ---------- */
   app.get('/api/files/:id', async (req, reply) => {

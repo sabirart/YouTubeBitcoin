@@ -4,6 +4,7 @@ import { eventsUrl } from './api';
 
 /** Subscribes to the server's SSE stream (auto-reconnects) and feeds the store. */
 export function useEvents(): void {
+  const appBase = useStore((st) => st.appBase);
   useEffect(() => {
     const s = useStore.getState;
     const es = new EventSource(eventsUrl());
@@ -13,5 +14,5 @@ export function useEvents(): void {
     on('job', (d) => s().upsertJob(d));
     on('removed', (d) => s().dropJob(d.id));
     return () => es.close();
-  }, []);
+  }, [appBase]);
 }

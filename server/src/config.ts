@@ -11,6 +11,7 @@ const hosted = !['127.0.0.1', 'localhost', '::1'].includes(process.env.HOST || '
 
 export const config = {
   hosted,
+  desktop: process.env.DESKTOP_APP === '1', // running inside the YouTubeBitcoin desktop app
   // How many yt-dlp lookups may run at the same time for ONE video. Each is heavy (~150 MB), so a small hosted
   // server (512 MB) runs them one after another; a local PC races a few for speed.
   infoParallel: Number(process.env.INFO_PARALLEL) || (hosted ? 1 : 3),

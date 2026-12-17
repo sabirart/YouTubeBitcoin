@@ -11,10 +11,13 @@ export function clientId(): string {
   }
 }
 
+let base = ''; // '' = this website's own server; set to the desktop app's address when it is running
+export const setApiBase = (b: string): void => { base = b; };
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch('/api' + path, { ...init, headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), 'X-Client-Id': clientId() } });
+    res = await fetch(base + '/api' + path, { ...init, headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), 'X-Client-Id': clientId() } });
   } catch {
     throw new Error('Can’t reach the server.');
   }
@@ -38,6 +41,6 @@ export const api = {
   clearFinished: () => req('/downloads/clear-finished', { method: 'POST', body: '{}' }),
 };
 
-export const fileUrl = (id: string) => `/api/files/${id}?cid=${clientId()}`;
+export const fileUrl = (id: string) => `${base}/api/files/${id}?cid=${clientId()}`;
 export const extensionUrl = '/api/extension/download';
-export const eventsUrl = () => `/api/events?cid=${clientId()}`;
+export const eventsUrl = () => `${base}/api/events?cid=${clientId()}`;

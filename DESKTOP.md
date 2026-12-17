@@ -14,6 +14,17 @@ GitHub only lets everyone download release files from a **public** repository
 (GitHub repo → Settings → General → Danger Zone → Change visibility → Public). Your cookies are *not* in the repo
 (they are a Render Secret File), so nothing private is exposed. Keep `.env` files out of Git.
 
+## How the website and the app work together
+
+* When someone pastes a YouTube link on the website, the page looks for the app on `127.0.0.1` (ports 3001 to 3005).
+* **App running:** the page uses it automatically (no popup). Downloads run on the user's PC and are saved to Downloads.
+* **App not running:** a popup explains how it works and offers the installer. If the app was installed before, the
+  popup says "Open the desktop app" instead. It shows once per visit and closes by itself when the app is found.
+* The app only accepts requests from your website. The address is set at the top of `desktop/main.js`
+  (`https://youtubebitcoin.onrender.com`). If you add a custom domain, change it there and release a new version.
+* Chrome may ask the visitor once to allow "access to devices on your local network". They must click **Allow**.
+  Safari and Firefox on other systems are not supported (the app is Windows only anyway).
+
 ## Build and publish the installer
 
 1. Push this project to GitHub (see DEPLOY.md, part 1).

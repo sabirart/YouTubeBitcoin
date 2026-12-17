@@ -12,6 +12,9 @@ const SPLASH = 'data:text/html;charset=utf-8,' + encodeURIComponent(
   '<body style="margin:0;height:100vh;display:grid;place-items:center;background:#111;color:#eee;font:15px system-ui,sans-serif">' +
   '<div style="text-align:center"><div style="font-size:28px;font-weight:700;margin-bottom:10px">YouTubeBitcoin</div>Starting…</div></body>');
 
+// Websites allowed to use this app (comma separated). Change here if the site moves to another address.
+const WEBSITES = (process.env.YTB_WEBSITE || 'https://youtubebitcoin.onrender.com').split(',').map((v) => v.trim()).filter(Boolean);
+
 let win = null;
 let server = null;
 let quitting = false;
@@ -20,15 +23,18 @@ const resourcesDir = app.isPackaged ? process.resourcesPath : path.join(__dirnam
 const serverDir = app.isPackaged ? path.join(resourcesDir, 'server') : path.join(resourcesDir, 'server');
 const nodeExe = app.isPackaged ? path.join(resourcesDir, 'node', 'node.exe') : (process.env.NODE_BINARY || 'node');
 
-function freePort(preferred) {
+/** First free port in 3001-3005 (the website looks for the app there), otherwise any free port. */
+function freePort() {
   return new Promise((resolve) => {
-    const tryPort = (port) => {
+    const candidates = [3001, 3002, 3003, 3004, 3005, 0];
+    const tryNext = () => {
+      const port = candidates.shift();
       const s = net.createServer();
-      s.once('error', () => (port === 0 ? resolve(0) : tryPort(0)));
+      s.once('error', () => (candidates.length ? tryNext() : resolve(0)));
       s.once('listening', () => { const p = s.address().port; s.close(() => resolve(p)); });
       s.listen(port, '127.0.0.1');
     };
-    tryPort(preferred);
+    tryNext();
   });
 }
 
@@ -53,8 +59,8 @@ async function waitForServer(port, ms) {
 async function startServer() {
   const entry = path.join(serverDir, 'dist', 'index.js');
   if (!fs.existsSync(entry)) throw new Error('The server files are missing (' + entry + ').');
-  // Port 3001 first (the Chrome extension looks there), any free port otherwise.
-  const port = await freePort(3001);
+  // Port 3001 first (the Chrome extension and the website look there).
+  const port = await freePort();
   const userData = app.getPath('userData');
   server = spawn(nodeExe, [entry], {
     cwd: serverDir,
@@ -69,6 +75,8 @@ async function startServer() {
       BIN_DIR: path.join(userData, 'bin'),
       SAVE_DIR: app.getPath('downloads'),
       SAVE_TO_FOLDER: '1',
+      DESKTOP_APP: '1',
+      CORS_ORIGINS: [`http://127.0.0.1:${port}`, `http://localhost:${port}`, ...WEBSITES].join(','),
       AUTO_UPDATE: '1',
       NODE_BINARY: app.isPackaged ? nodeExe : (process.env.NODE_BINARY || ''),
     },
