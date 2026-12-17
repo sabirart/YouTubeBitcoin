@@ -8,6 +8,8 @@ import ResultCard, { PlaylistCard, ResultSkeleton } from './components/ResultCar
 import DownloadsPanel from './components/DownloadsPanel';
 import Toasts from './components/Toasts';
 import IdlePreview from './components/IdlePreview';
+import BotPopup from './components/BotPopup';
+import AppStatus from './components/AppStatus';
 import About from './components/About';
 
 export default function App() {
@@ -47,6 +49,8 @@ export default function App() {
       )}
       <DownloadsPanel />
       <Toasts />
+      <BotPopup />
+      <AppStatus />
     </MotionConfig>
   );
 }

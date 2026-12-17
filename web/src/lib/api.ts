@@ -1,3 +1,5 @@
+import { reportBot } from './bot';
+import { apiBase } from './local';
 import type { Format, Job, Result, VideoInfo } from '../types';
 
 /** Anonymous id for this browser. Keeps each visitor's downloads private. */
@@ -14,11 +16,12 @@ export function clientId(): string {
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch('/api' + path, { ...init, headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), 'X-Client-Id': clientId() } });
+    res = await fetch(apiBase + '/api' + path, { ...init, headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), 'X-Client-Id': clientId() } });
   } catch {
     throw new Error('Can’t reach the server.');
   }
   const data = await res.json().catch(() => ({}));
+  if (!res.ok) reportBot((data as { error?: string }).error || '');
   if (!res.ok) throw Object.assign(new Error((data as { error?: string }).error || 'Request failed.'), { status: res.status });
   return data as T;
 }
@@ -38,6 +41,6 @@ export const api = {
   clearFinished: () => req('/downloads/clear-finished', { method: 'POST', body: '{}' }),
 };
 
-export const fileUrl = (id: string) => `/api/files/${id}?cid=${clientId()}`;
+export const fileUrl = (id: string) => `${apiBase}/api/files/${id}?cid=${clientId()}`;
 export const extensionUrl = '/api/extension/download';
-export const eventsUrl = () => `/api/events?cid=${clientId()}`;
+export const eventsUrl = () => `${apiBase}/api/events?cid=${clientId()}`;

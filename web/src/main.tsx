@@ -3,9 +3,10 @@ import ReactDOM from 'react-dom/client';
 import '@fontsource-variable/inter';
 import './index.css';
 import App from './App';
+import { initApp } from './lib/local';
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
+void initApp().finally(() => ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <App />
   </React.StrictMode>,
-);
+));

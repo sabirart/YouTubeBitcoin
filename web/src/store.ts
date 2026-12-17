@@ -118,6 +118,8 @@ interface State {
   dismissToast: (id: number) => void;
 }
 
+import { reportBot } from './lib/bot';
+
 export const useStore = create<State>((set, get) => {
   const init = loadPrefs();
   return {
@@ -280,6 +282,7 @@ export const useStore = create<State>((set, get) => {
 
     toasts: [],
     toast: (kind, message) => {
+      if (reportBot(message)) return; // the popup replaces the error
       const id = ++toastId;
       set({ toasts: [{ id, kind, message }] }); // one at a time: a new toast replaces the current one
       window.setTimeout(() => get().dismissToast(id), 2000);

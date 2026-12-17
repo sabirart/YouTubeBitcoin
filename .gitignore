@@ -5,3 +5,4 @@ server/bin
 .env
 *.log
 .DS_Store
+desktop/node.exe

@@ -1,0 +1,27 @@
+{
+  "name": "youtube-downloader-desktop",
+  "productName": "YouTube Downloader",
+  "version": "1.0.0",
+  "description": "YouTube Downloader for Windows",
+  "author": "YouTube Downloader",
+  "main": "main.js",
+  "scripts": { "dist": "electron-builder --win" },
+  "dependencies": { "electron-updater": "6.8.11" },
+  "devDependencies": { "electron": "45.8.1", "electron-builder": "26.18.0" },
+  "build": {
+    "appId": "com.youtubedownloader.desktop",
+    "files": ["main.js", "site.json"],
+    "extraResources": [
+      { "from": "node.exe", "to": "node.exe" },
+      { "from": "../server/dist", "to": "server/dist" },
+      { "from": "../server/node_modules", "to": "server/node_modules" },
+      { "from": "../server/package.json", "to": "server/package.json" },
+      { "from": "../server/assets", "to": "server/assets" },
+      { "from": "../server/bin", "to": "server/bin" },
+      { "from": "../web/dist", "to": "web/dist" }
+    ],
+    "win": { "target": "nsis" },
+    "nsis": { "oneClick": true, "perMachine": false, "artifactName": "YouTubeDownloader-Setup.${ext}" },
+    "publish": { "provider": "github", "releaseType": "release" }
+  }
+}

@@ -42,7 +42,7 @@ async function main() {
 
   const app = Fastify({ logger: { level: 'info' }, bodyLimit: 100_000, trustProxy: config.trustProxy });
 
-  await app.register(cors, { origin: (origin, cb) => cb(null, !origin || config.corsOrigins.includes(origin)) });
+  await app.register(cors, { origin: (origin, cb) => cb(null, !origin || config.corsOrigins.includes(origin)), methods: ['GET', 'HEAD', 'POST', 'DELETE'] });
   await app.register(rateLimit, { max: 600, timeWindow: '1 minute' });
 
   app.addHook('onSend', async (_req, reply) => {
@@ -55,6 +55,13 @@ async function main() {
     const status = err.statusCode ?? 500;
     if (status >= 500 && !(err instanceof YtError)) app.log.error(err);
     reply.status(status).send({ error: status < 500 || err instanceof YtError ? err.message : 'Something went wrong on the server.' });
+  });
+
+  // On a user's own PC: refuse other websites, and DNS-rebinding tricks.
+  if (!config.hosted) app.addHook('onRequest', async (req) => {
+    const host = req.headers.host ?? '', origin = req.headers.origin;
+    if (!/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host)) throw new HttpError(403, 'Forbidden.');
+    if (origin && origin !== `http://${host}` && !config.corsOrigins.includes(origin)) throw new HttpError(403, 'Forbidden.');
   });
 
   /* ---------- helpers ---------- */
@@ -136,7 +143,7 @@ async function main() {
     return { ok: true };
   });
 
-  app.get('/api/health', async () => ({ ok: true, ytdlp: tools.version, ffmpeg: !!tools.ffmpeg, active: dl.activeCount(), saveToFolder: config.saveToFolder, cookies: !!tools.cookies, cookiesProblem: tools.cookiesProblem || undefined, proxy: !!config.proxyUrl }));
+  app.get('/api/health', async () => ({ ok: true, app: 'youtube-downloader', ytdlp: tools.version, ffmpeg: !!tools.ffmpeg, active: dl.activeCount(), saveToFolder: config.saveToFolder, cookies: !!tools.cookies, cookiesProblem: tools.cookiesProblem || undefined, proxy: !!config.proxyUrl }));
 
   /* ---------- files ---------- */
   app.get('/api/files/:id', async (req, reply) => {
