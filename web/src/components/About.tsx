@@ -53,14 +53,14 @@ export default function About() {
               <GraduationCap className="size-4 flex-none" aria-hidden />
               Bachelor of Computer Science, ILMA
             </p>
-          </div>
-          <div className="flex flex-none items-center gap-1">
-            {SOCIAL.map(({ label, href, icon: Icon }) => (
-              <a key={label} href={href} target="_blank" rel="noopener noreferrer" aria-label={label} title={label}
-                className="grid size-9 place-items-center rounded-lg text-muted transition-colors hover:bg-line/10 hover:text-ink">
-                <Icon className="size-5" aria-hidden />
-              </a>
-            ))}
+            <div className="mt-2.5 flex items-center gap-4">
+              {SOCIAL.map(({ label, href, icon: Icon }) => (
+                <a key={label} href={href} target="_blank" rel="noopener noreferrer" aria-label={label} title={label}
+                  className="text-muted/70 transition-colors duration-200 hover:text-muted">
+                  <Icon className="size-[18px]" aria-hidden />
+                </a>
+              ))}
+            </div>
           </div>
         </div>
       </section>
