@@ -58,7 +58,7 @@ See **[DEPLOY.md](DEPLOY.md)** for a step-by-step guide to GitHub + Render (`ren
 * Tune `MAX_CONCURRENT` (server-wide) and `MAX_PER_CLIENT` (per visitor) to match your CPU and bandwidth.
 * Finished files are deleted after `FILE_TTL_MINUTES`.
 * Each browser gets an anonymous client id, so visitors only ever see their own downloads.
-* When the server is not on `localhost`, finished files are downloaded by the visitor's browser instead of being copied into the server's Downloads folder, and the Extension link is hidden.
+* When the server is not on `localhost`, finished files are downloaded by the visitor's browser instead of being copied into the server's Downloads folder, and the Extension link downloads a copy of the extension rewritten for your site's address (`PUBLIC_URL`, `RENDER_EXTERNAL_URL` or the request's host).
 
 ## Configuration (environment variables, all optional)
 
@@ -71,11 +71,13 @@ See **[DEPLOY.md](DEPLOY.md)** for a step-by-step guide to GitHub + Render (`ren
 | `MAX_PER_CLIENT` | `100` | Pending downloads per visitor (playlists add many at once) |
 | `FILE_TTL_MINUTES` | `60` | Finished files are deleted after this time |
 | `SAVE_DIR` | `~/Downloads` | Folder where finished files are saved by the server (avoids download managers such as IDM) |
+| `PUBLIC_URL` | auto | Public address of the site (needed only with a custom domain) so the downloaded extension points at it |
 | `SAVE_TO_FOLDER` | `1` (local only) | Set to `0` to use normal browser downloads instead. Always off when `HOST` is not localhost |
 | `DATA_DIR` | `server/data` | State and downloads |
 | `AUTO_UPDATE` | `1` | Set `0` to disable yt-dlp self-update |
 | `YTDLP_CHANNEL` | `stable` | `stable` or `nightly` for the automatic yt-dlp updates |
 | `COOKIES_FILE` / `COOKIES_FROM_BROWSER` | none | Pass YouTube cookies to yt-dlp (a cookies.txt path, or a browser name such as `chrome`) when YouTube asks to "confirm you're not a bot" |
+| `PROXY_URL` | none | `http://user:pass@host:port` proxy for all YouTube requests (use when YouTube blocks the host's address) |
 | `USE_ARIA2C` | `0` | Set `1` to use aria2c (must be installed) |
 | `YTDLP_PATH`, `FFMPEG_PATH` | auto | Use specific binaries |
 | `CORS_ORIGINS` | localhost URLs | Comma-separated allowed origins |

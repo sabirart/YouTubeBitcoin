@@ -1,6 +1,7 @@
 // YouTubeBitcoin server entry: Fastify API + SSE + static web UI (when built).
 import fs from 'node:fs';
 import path from 'node:path';
+import { hostedExtensionZip, publicOrigin } from './extension.js';
 import { spawn } from 'node:child_process';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
@@ -25,6 +26,9 @@ const MIME: Record<string, string> = {
 async function main() {
   await ensureTools();
   prepareCookies();
+  if (!['127.0.0.1', 'localhost', '::1'].includes(process.env.HOST || '127.0.0.1') && !tools.cookies && !config.proxyUrl) {
+    log('warn', 'Hosted without YouTube cookies or a proxy: YouTube will probably block downloads from this server (see DEPLOY.md)');
+  }
   if (Number(process.versions.node.split('.')[0]) < 20) {
     log('warn', 'Node.js 20 or newer is required for YouTube downloads (yt-dlp needs it). Please update Node.js.');
   }
@@ -132,7 +136,7 @@ async function main() {
     return { ok: true };
   });
 
-  app.get('/api/health', async () => ({ ok: true, ytdlp: tools.version, ffmpeg: !!tools.ffmpeg, active: dl.activeCount(), saveToFolder: config.saveToFolder }));
+  app.get('/api/health', async () => ({ ok: true, ytdlp: tools.version, ffmpeg: !!tools.ffmpeg, active: dl.activeCount(), saveToFolder: config.saveToFolder, cookies: !!tools.cookies, proxy: !!config.proxyUrl }));
 
   /* ---------- files ---------- */
   app.get('/api/files/:id', async (req, reply) => {
@@ -216,15 +220,22 @@ async function main() {
     throw new HttpError(500, 'Couldn’t pick a free file name.');
   });
 
-  /** Normal browser download of the extension zip (used when the server is not on the visitor's own computer). */
-  app.get('/api/extension/download', async (_req, reply) => {
+  /** Normal browser download of the extension zip. On a hosted site the zip is rebuilt to point at that site. */
+  app.get('/api/extension/download', async (req, reply) => {
     const src = path.join(config.assetsDir, 'YouTubeBitcoin-Extension.zip');
     if (!fs.existsSync(src)) throw new HttpError(404, 'The extension file is missing.');
+    let body: Buffer;
+    if (config.saveToFolder) body = fs.readFileSync(src); // running on the visitor's own computer: localhost build as is
+    else {
+      const origin = publicOrigin(req.headers, req.protocol);
+      if (!origin) throw new HttpError(400, 'Could not work out the site address.');
+      body = hostedExtensionZip(origin);
+    }
     return reply
       .header('Content-Type', 'application/zip')
-      .header('Content-Length', fs.statSync(src).size)
+      .header('Content-Length', body.length)
       .header('Content-Disposition', 'attachment; filename="YouTubeBitcoin-Extension.zip"')
-      .send(fs.createReadStream(src));
+      .send(body);
   });
 
   /** Copies the Chrome extension (zip) into the Downloads folder, the same way finished videos are saved. */

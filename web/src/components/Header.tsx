@@ -7,9 +7,6 @@ import { clickLink, useStore } from '../store';
 import { Button, IconButton } from './ui';
 import Brand from './Brand';
 
-/** The Chrome extension talks to a server on the same computer, so it is only offered there. */
-const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-
 const navItem = 'inline-flex h-9 select-none items-center gap-1 px-3 text-sm font-medium transition-colors hover:text-ink';
 
 /** Saves the extension zip into the Downloads folder (done by the server, so no browser download). */
@@ -103,12 +100,10 @@ function MobileMenu() {
             className="absolute right-0 top-full z-50 mt-2 w-56 overflow-hidden rounded-xl border border-line/15 bg-surface py-1 shadow-lg">
             <a href="/" onClick={go('home')} className={cn(row, page === 'home' ? 'text-ink' : 'text-muted')}>Home</a>
             <a href="#about" onClick={go('about')} className={cn(row, page === 'about' ? 'text-ink' : 'text-muted')}>About</a>
-            {isLocal && (
-              <div className="border-t border-line/15 px-4 pb-3 pt-3">
-                <p className="mb-2 text-sm font-medium text-muted">Extension</p>
-                <SaveButton className="w-full" />
-              </div>
-            )}
+            <div className="border-t border-line/15 px-4 pb-3 pt-3">
+              <p className="mb-2 text-sm font-medium text-muted">Extension</p>
+              <SaveButton className="w-full" />
+            </div>
           </motion.nav>
         )}
       </AnimatePresence>
@@ -129,7 +124,7 @@ export default function Header() {
       </a>
       <nav aria-label="Main" className="ml-4 hidden items-center sm:flex lg:ml-8">
         <a href="/" onClick={go('home')} aria-current={page === 'home' ? 'page' : undefined} className={cn(navItem, page === 'home' ? 'text-ink' : 'text-muted')}>Home</a>
-        {isLocal && <ExtensionMenu />}
+        <ExtensionMenu />
         <a href="#about" onClick={go('about')} aria-current={page === 'about' ? 'page' : undefined} className={cn(navItem, page === 'about' ? 'text-ink' : 'text-muted')}>About</a>
       </nav>
       <div className="ml-auto flex items-center gap-2">

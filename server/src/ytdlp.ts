@@ -145,7 +145,7 @@ export async function updateYtDlp(opts: { escalate?: boolean } = {}): Promise<vo
  * media URLs have been rejected with HTTP 403 at download time.
  */
 let ytClient: string | null = null;
-const CLIENT_VARIANTS: Array<string | null> = [null, 'default,web_safari', 'tv', 'web_embedded'];
+const CLIENT_VARIANTS: Array<string | null> = [null, 'default,web_safari', 'tv', 'web_embedded', 'android_vr', 'mweb'];
 let lastUpdate = 0;
 
 /** Switch to the next player client (used after a "blocked" error) and forget cached extractions. */
@@ -162,6 +162,7 @@ function commonArgs(client: string | null = ytClient): string[] {
     '--retry-sleep', 'http:linear=1:8:1', '--retry-sleep', 'fragment:linear=1:8:1'];
   if (tools.ffmpeg) a.push('--ffmpeg-location', tools.ffmpeg);
   if (tools.jsRuntime) a.push('--js-runtimes', `node:${process.execPath}`, '--remote-components', 'ejs:github');
+  if (config.proxyUrl) a.push('--proxy', config.proxyUrl);
   if (tools.cookies) a.push('--cookies', tools.cookies);
   else if (config.cookiesFromBrowser) a.push('--cookies-from-browser', config.cookiesFromBrowser);
   // Translated subtitle lists are never used; skipping them trims the lookup.
@@ -174,7 +175,7 @@ function commonArgs(client: string | null = ytClient): string[] {
 const errorLines = (stderr: string) => stderr.split(/\r?\n/).filter((l) => /^ERROR/i.test(l)).join('\n') || stderr;
 
 const RULES: Array<[RegExp, string, string, boolean]> = [
-  [/confirm you.re not a bot/i, 'bot', 'YouTube asked for verification. Try later.', true],
+  [/confirm you.re not a bot/i, 'bot', 'YouTube is blocking this server for the moment. Try again later.', true],
   [/(page needs to be reloaded|please reload|needs to be reloaded)/i, 'reload', 'YouTube blocked the request. Try again.', true],
   [/(content isn.t available|not available on this app|try again later)/i, 'reload', 'YouTube blocked the request. Try again.', true],
   [/(http error 403|403: forbidden)/i, 'forbidden', 'YouTube blocked the request. Try again.', true],

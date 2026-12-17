@@ -29,6 +29,8 @@ export const config = {
   autoUpdate: process.env.AUTO_UPDATE !== '0',
   ytdlpChannel: process.env.YTDLP_CHANNEL === 'nightly' ? 'nightly' : 'stable',
   cookiesFile: process.env.COOKIES_FILE || '',
+  // Route yt-dlp through a proxy (e.g. a residential proxy) when YouTube blocks the host's address: http://user:pass@host:port
+  proxyUrl: process.env.PROXY_URL || '',
   cookiesFromBrowser: process.env.COOKIES_FROM_BROWSER || '', // e.g. "chrome" or "firefox"
   useAria2c: process.env.USE_ARIA2C === '1',
   corsOrigins: (process.env.CORS_ORIGINS ||

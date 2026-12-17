@@ -11,9 +11,9 @@ Read the two warnings first, then follow the steps.
 | | On your computer (`start.bat`) | Hosted on Render |
 |---|---|---|
 | Saving a finished video | Server copies it into your **Downloads** folder (no Chrome/IDM download) | Normal **browser download** (Render's disk is not your PC) |
-| Extension link in the top bar | Shown | Hidden (the Chrome extension only talks to a server on the same computer) |
+| Extension link in the top bar | Downloads the extension set up for `localhost:3001` | Downloads a copy **built for your site's address** (the server rewrites it on download) |
 
-Nothing to configure: the app detects this by itself.
+Nothing to configure: the app detects this by itself. If you add a **custom domain** on Render, also set the environment variable `PUBLIC_URL=https://your-domain.com` so the extension zip points at it.
 
 ## 1. Put the project on GitHub
 
@@ -50,19 +50,33 @@ Start Command `npm run start:prod --prefix server`, Health Check Path `/api/heal
 ## 4. Check that it works (2 minutes)
 
 1. Open `https://YOUR-APP.onrender.com/api/health` → you should see `{"ok":true,"ytdlp":"…","ffmpeg":true,…,"saveToFolder":false}`.
-2. Open the site. The top bar shows **Home** and **About** (no Extension link online).
+2. Open the site. The top bar shows **Home**, **Extension** and **About**. Click Extension → Download: a zip downloads. Unzip it, load it in `chrome://extensions` (Developer mode → Load unpacked), open your site once, then try the Download button on a YouTube video.
 3. Paste a normal short YouTube link, wait for the card, press **Download**. When it reaches 100%, your **browser** downloads the file.
 4. Open **About** and refresh the page on it: it should stay on About.
 5. Switch light/dark theme and check it on your phone.
 
-## 5. If downloads fail with "Sign in to confirm you're not a bot"
+## 5. If you see "YouTube asked for verification" / "Sign in to confirm you're not a bot"
 
-1. In a browser **signed in to a throwaway Google account** (not your main one), export YouTube cookies as `cookies.txt` (Netscape format) with a cookie-export extension.
-2. On Render: your service → **Environment → Secret Files → Add Secret File**, name `cookies.txt`, paste the contents.
-3. `COOKIES_FILE=/etc/secrets/cookies.txt` is already set by `render.yaml`. Save; Render redeploys.
-4. Logs should show `YouTube cookies loaded`. Cookies expire, so repeat every few weeks if the error returns.
+This is YouTube refusing Render's data-center address. The practical fix is to give the server a logged-in YouTube session (cookies):
 
-Risk: YouTube can restrict an account whose cookies are used by a server. That is why a throwaway account is advised.
+1. Use a **throwaway Google account**, not your main one.
+2. Open a **private/incognito window**, sign in to YouTube with that account, then in the same window open `https://www.youtube.com/robots.txt`.
+3. With a cookie-export extension (for example "Get cookies.txt LOCALLY"), export the cookies for `youtube.com` as `cookies.txt` (Netscape format).
+4. **Close the incognito window** (this stops YouTube from rotating the cookies you just exported).
+5. On Render: your service → **Environment → Secret Files → Add Secret File**, file name `cookies.txt`, paste the file contents, save.
+6. `COOKIES_FILE=/etc/secrets/cookies.txt` is already set by `render.yaml`. Render redeploys; the logs should show `YouTube cookies loaded`.
+
+After the redeploy open `/api/health`: it should now show `"cookies":true`. If it shows `false`, the secret file is missing or misnamed.
+
+Cookies expire after a while; if the message comes back, repeat. This helps a lot but does not guarantee success, and YouTube can restrict an account whose cookies are used by a server (hence the throwaway account). If it still fails, the dependable alternative is running the app on your own computer, where it works with your own connection.
+
+### Still blocked after fresh cookies? Use a proxy
+
+If `/api/health` shows `"cookies":true` and YouTube still refuses, Render's whole address range is being blocked and only a different exit address helps. Add a **residential or ISP proxy** from any proxy provider (paid) and set, in Render → Environment:
+
+`PROXY_URL=http://USERNAME:PASSWORD@HOST:PORT`
+
+`/api/health` then shows `"proxy":true`. Check the provider's terms (many forbid video downloading) and expect data costs, because every download passes through the proxy.
 
 ## 6. Updating later
 
