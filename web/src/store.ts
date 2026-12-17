@@ -131,12 +131,14 @@ interface State {
 
 export const useStore = create<State>((set, get) => {
   const init = loadPrefs();
+  window.desktopApp?.setTheme(readLS('YouTubeDownloader.theme') === 'light' ? 'light' : 'dark');
   return {
     theme: readLS('YouTubeDownloader.theme') === 'light' ? 'light' : 'dark',
     toggleTheme: () => {
       const next: Theme = get().theme === 'dark' ? 'light' : 'dark';
       document.documentElement.classList.toggle('dark', next === 'dark');
       writeLS('YouTubeDownloader.theme', next);
+      window.desktopApp?.setTheme(next); // desktop app: colour the window's top bar
       set({ theme: next });
     },
 

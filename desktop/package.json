@@ -1,6 +1,6 @@
 {
   "name": "youtubebitcoin-desktop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "YouTubeBitcoin desktop app",
   "author": "Sabir Hussain",
@@ -27,6 +27,7 @@
     },
     "files": [
       "main.js",
+      "preload.js",
       "package.json",
       "build/icon.png"
     ],

@@ -47,22 +47,21 @@ export default function About() {
       <section>
         <div className="flex items-center gap-4">
           <img src="/profile.jpg" alt="Sabir Hussain" width={80} height={80} className="size-20 flex-none rounded-full object-cover" />
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <p className="text-xl font-semibold leading-6">Sabir Hussain</p>
             <p className="mt-1 inline-flex items-center gap-2 text-sm text-muted">
               <GraduationCap className="size-4 flex-none" aria-hidden />
               Bachelor of Computer Science, ILMA
             </p>
           </div>
-        </div>
-        <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3">
-          {SOCIAL.map(({ label, href, icon: Icon }) => (
-            <a key={label} href={href} target="_blank" rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 text-sm font-medium text-muted transition-colors hover:text-ink">
-              <Icon className="size-[18px] flex-none" aria-hidden />
-              {label}
-            </a>
-          ))}
+          <div className="flex flex-none items-center gap-1">
+            {SOCIAL.map(({ label, href, icon: Icon }) => (
+              <a key={label} href={href} target="_blank" rel="noopener noreferrer" aria-label={label} title={label}
+                className="grid size-9 place-items-center rounded-lg text-muted transition-colors hover:bg-line/10 hover:text-ink">
+                <Icon className="size-5" aria-hidden />
+              </a>
+            ))}
+          </div>
         </div>
       </section>
     </motion.main>

@@ -1,6 +1,6 @@
 // YouTubeBitcoin desktop app: starts the bundled local server and shows it in its own window.
 // Downloads run on this computer (the user's own internet connection) and are saved to the Downloads folder.
-const { app, BrowserWindow, Menu, dialog, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -9,11 +9,18 @@ const path = require('node:path');
 
 const UA_TAG = 'YouTubeBitcoinDesktop/' + app.getVersion();
 const SPLASH = 'data:text/html;charset=utf-8,' + encodeURIComponent(
-  '<body style="margin:0;height:100vh;display:grid;place-items:center;background:#111;color:#eee;font:15px system-ui,sans-serif">' +
-  '<div style="text-align:center"><div style="font-size:28px;font-weight:700;margin-bottom:10px">YouTubeBitcoin</div>Starting…</div></body>');
+  '<body style="margin:0;height:100vh;display:grid;place-items:center;background:#09090b;color:#eee;font:15px system-ui,sans-serif">' +
+  '<div style="position:fixed;top:0;left:0;right:0;height:40px;-webkit-app-region:drag"></div><div style="text-align:center"><div style="font-size:28px;font-weight:700;margin-bottom:10px">YouTubeBitcoin</div>Starting…</div></body>');
 
 // Websites allowed to use this app (comma separated). Change here if the site moves to another address.
 const WEBSITES = (process.env.YTB_WEBSITE || 'https://youtubebitcoin.onrender.com').split(',').map((v) => v.trim()).filter(Boolean);
+
+// Top bar colours, the same as the page's dark and light theme.
+const BAR = {
+  dark: { color: '#09090b', symbolColor: '#f4f4f5' },
+  light: { color: '#f4f4f5', symbolColor: '#09090b' },
+};
+const BAR_HEIGHT = 72; // same height as the page's header
 
 let win = null;
 let server = null;
@@ -116,15 +123,25 @@ async function startServer() {
   return port;
 }
 
+ipcMain.on('app-theme', (event, theme) => {
+  if (!win || event.sender !== win.webContents) return;
+  const bar = theme === 'light' ? BAR.light : BAR.dark;
+  try { win.setBackgroundColor(bar.color); win.setTitleBarOverlay({ ...bar, height: BAR_HEIGHT }); } catch { /* not supported: keep the colours */ }
+});
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1200, height: 820, minWidth: 380, minHeight: 560,
-    backgroundColor: '#111111', title: 'YouTubeBitcoin', show: false,
+    backgroundColor: BAR.dark.color, title: 'YouTubeBitcoin', show: false,
+    // The window controls are drawn in the page's colours instead of Windows' white title bar.
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { ...BAR.dark, height: BAR_HEIGHT },
     icon: path.join(__dirname, 'build', 'icon.png'),
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(__dirname, 'preload.js') },
   });
   win.webContents.setUserAgent(win.webContents.getUserAgent() + ' ' + UA_TAG);
-  win.once('ready-to-show', () => win.show());
+  // Always open maximised, fitted to the screen.
+  win.once('ready-to-show', () => { win.maximize(); win.show(); });
   win.loadURL(SPLASH);
   // Links to other sites open in the normal browser, never inside the app window.
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) shell.openExternal(url); return { action: 'deny' }; });

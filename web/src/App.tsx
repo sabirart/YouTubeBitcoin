@@ -44,7 +44,7 @@ export default function App() {
               </motion.div>
             ) : (
               // The empty preview is decoration: on small screens it would only push the page down.
-              <motion.div key="idle" className="hidden lg:block" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}><IdlePreview /></motion.div>
+              <motion.div key="idle" className="hidden lg:block" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}><div className="ml-auto w-[clamp(17rem,min(28vw,58vh),25rem)]"><IdlePreview /></div></motion.div>
             )}
           </AnimatePresence>
         </div>

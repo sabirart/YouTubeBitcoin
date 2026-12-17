@@ -120,7 +120,10 @@ export default function Header() {
   // The public website no longer downloads anything itself: the queue lives in the desktop app.
   const showDownloads = IS_DESKTOP || IS_LOCAL_PAGE;
   return (
-    <header className="mx-auto flex h-[4.5rem] w-full max-w-xl lg:max-w-screen-2xl items-center gap-x-2 px-4 sm:px-6 lg:px-[44px]">
+    <>
+    {/* Desktop app: the whole top strip (edge to edge) can drag the window. */}
+    {IS_DESKTOP && <div className="app-drag fixed inset-x-0 top-0 z-0 h-[4.5rem]" aria-hidden />}
+    <header className={cn(IS_DESKTOP && 'app-drag app-header-pad relative z-10', "mx-auto flex h-[4.5rem] w-full max-w-xl lg:max-w-screen-2xl items-center gap-x-2 px-4 sm:px-6 lg:px-[44px]")}>
       <a href="/" onClick={go('home')} aria-label="YouTubeBitcoin home" className="text-xl font-bold tracking-tight sm:text-2xl">
         <Brand />
       </a>
@@ -147,5 +150,6 @@ export default function Header() {
         <MobileMenu />
       </div>
     </header>
+    </>
   );
 }
