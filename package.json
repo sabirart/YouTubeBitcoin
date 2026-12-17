@@ -1,0 +1,20 @@
+{
+  "name": "youtubedownloader",
+  "version": "1.0.0",
+  "private": true,
+  "description": "YouTubeBitcoin - YouTube downloader (React + Fastify + yt-dlp + ffmpeg)",
+  "scripts": {
+    "postinstall": "npm install --prefix server && npm install --prefix web",
+    "dev": "concurrently -n server,web -c cyan,magenta \"npm run dev --prefix server\" \"npm run dev --prefix web\"",
+    "build": "npm run build --prefix web",
+    "start": "npm run build --prefix web && npm run start --prefix server",
+    "typecheck": "npm run typecheck --prefix server && npm run typecheck --prefix web",
+    "start:prod": "npm run start:prod --prefix server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

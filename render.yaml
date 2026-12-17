@@ -1,0 +1,32 @@
+# Render Blueprint: Render creates the whole service from this file.
+# Dashboard -> New -> Blueprint -> pick your GitHub repo.
+services:
+  - type: web
+    name: youtubebitcoin
+    runtime: node
+    # "starter" ($7/month, always on, 0.5 CPU) is the realistic minimum. "free" works for a demo only:
+    # it sleeps after 15 idle minutes, has 0.1 CPU and may be suspended for heavy outbound traffic.
+    plan: starter
+    buildCommand: npm ci --include=dev --prefix server && npm ci --include=dev --prefix web && npm run build --prefix web
+    startCommand: npm run start:prod --prefix server
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: HOST
+        value: 0.0.0.0
+      - key: TRUST_PROXY
+        value: "1"
+      - key: MAX_CONCURRENT
+        value: "2"
+      - key: MAX_PER_CLIENT
+        value: "20"
+      - key: FILE_TTL_MINUTES
+        value: "30"
+      - key: AUTO_UPDATE
+        value: "1"
+      # Only needed if YouTube answers "Sign in to confirm you're not a bot" (see DEPLOY.md, step 5).
+      # Add the cookies.txt as a Secret File named cookies.txt, then this path works.
+      - key: COOKIES_FILE
+        value: /etc/secrets/cookies.txt

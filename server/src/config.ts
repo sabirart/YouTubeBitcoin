@@ -1,0 +1,36 @@
+// Central configuration. Everything can be overridden with environment variables.
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+export const ROOT = path.resolve(here, '..'); // server/
+const dataDir = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
+
+export const config = {
+  port: Number(process.env.PORT) || 3001,
+  host: process.env.HOST || '127.0.0.1', // localhost only by default
+  dataDir,
+  downloadsDir: path.join(dataDir, 'downloads'),
+  binDir: path.join(ROOT, 'bin'),
+  assetsDir: path.join(ROOT, 'assets'),
+  webDist: path.resolve(ROOT, '..', 'web', 'dist'),
+  ttlMinutes: Number(process.env.FILE_TTL_MINUTES) || 60,
+  maxConcurrent: Math.min(10, Math.max(1, Number(process.env.MAX_CONCURRENT) || 3)),
+  maxPerClient: Math.min(300, Math.max(1, Number(process.env.MAX_PER_CLIENT) || 100)),
+  maxJobs: 500,
+  // Finished files are copied straight into this folder by the server (no browser download, so download managers
+  // like IDM never get involved). Only used when the server is bound to this computer; SAVE_TO_FOLDER=0 turns it off.
+  saveDir: path.resolve(process.env.SAVE_DIR || path.join(os.homedir(), 'Downloads')),
+  saveToFolder: process.env.SAVE_TO_FOLDER !== '0' && ['127.0.0.1', 'localhost', '::1'].includes(process.env.HOST || '127.0.0.1'),
+  trustProxy: process.env.TRUST_PROXY === '1',
+  metaCacheMs: 10 * 60 * 1000,
+  updateIntervalMs: 12 * 60 * 60 * 1000,
+  autoUpdate: process.env.AUTO_UPDATE !== '0',
+  ytdlpChannel: process.env.YTDLP_CHANNEL === 'nightly' ? 'nightly' : 'stable',
+  cookiesFile: process.env.COOKIES_FILE || '',
+  cookiesFromBrowser: process.env.COOKIES_FROM_BROWSER || '', // e.g. "chrome" or "firefox"
+  useAria2c: process.env.USE_ARIA2C === '1',
+  corsOrigins: (process.env.CORS_ORIGINS ||
+    'http://localhost:5173,http://127.0.0.1:5173,http://localhost:3001,http://127.0.0.1:3001').split(','),
+};
