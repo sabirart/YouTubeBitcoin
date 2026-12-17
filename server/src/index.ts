@@ -136,7 +136,7 @@ async function main() {
     return { ok: true };
   });
 
-  app.get('/api/health', async () => ({ ok: true, ytdlp: tools.version, ffmpeg: !!tools.ffmpeg, active: dl.activeCount(), saveToFolder: config.saveToFolder, cookies: !!tools.cookies, proxy: !!config.proxyUrl }));
+  app.get('/api/health', async () => ({ ok: true, ytdlp: tools.version, ffmpeg: !!tools.ffmpeg, active: dl.activeCount(), saveToFolder: config.saveToFolder, cookies: !!tools.cookies, cookiesProblem: tools.cookiesProblem || undefined, proxy: !!config.proxyUrl }));
 
   /* ---------- files ---------- */
   app.get('/api/files/:id', async (req, reply) => {

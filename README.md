@@ -99,3 +99,8 @@ See **[DEPLOY.md](DEPLOY.md)** for a step-by-step guide to GitHub + Render (`ren
 * **Age-restricted, private, members-only, region-blocked videos** cannot be downloaded; a clear message is shown.
 * **Playlists**: paste a playlist link and every video (up to 100) is added to Downloads.
 * **Reset everything**: stop the server and delete `server/data`.
+
+cd /d E:\YouTubeDownloader
+git add .
+git commit -m "extension link, cookies, proxy"
+git push

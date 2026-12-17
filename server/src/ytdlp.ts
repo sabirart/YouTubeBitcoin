@@ -21,6 +21,7 @@ export const tools = {
   ffmpeg: null as string | null,
   managed: false,
   jsRuntime: false,
+  cookiesProblem: '', // why COOKIES_FILE is not being used (shown to the site owner and in /api/health)
   cookies: '', // writable copy of the cookies file (yt-dlp rewrites it on exit; secret-file mounts are read-only)
 };
 
@@ -175,7 +176,9 @@ function commonArgs(client: string | null = ytClient): string[] {
 const errorLines = (stderr: string) => stderr.split(/\r?\n/).filter((l) => /^ERROR/i.test(l)).join('\n') || stderr;
 
 const RULES: Array<[RegExp, string, string, boolean]> = [
-  [/confirm you.re not a bot/i, 'bot', 'YouTube is blocking this server for the moment. Try again later.', true],
+  [/(does not look like a netscape|failed to load cookies|invalid cookies? file)/i, 'cookies', 'The site’s YouTube cookies file is invalid. The site owner must export it again.', false],
+  [/(cookies are no longer valid|have likely been rotated)/i, 'cookies', 'The site’s YouTube cookies expired. The site owner must export new ones.', false],
+  [/confirm you.re not a bot/i, 'bot', 'YouTube is blocking this server (bot check).', true],
   [/(page needs to be reloaded|please reload|needs to be reloaded)/i, 'reload', 'YouTube blocked the request. Try again.', true],
   [/(content isn.t available|not available on this app|try again later)/i, 'reload', 'YouTube blocked the request. Try again.', true],
   [/(http error 403|403: forbidden)/i, 'forbidden', 'YouTube blocked the request. Try again.', true],
@@ -198,11 +201,20 @@ export function explainError(full: string): YtError {
   // Classify by the ERROR lines only: warnings often contain phrases like "try again later" and caused false matches.
   const stderr = errorLines(full);
   const tail = stderr.trim().split(/\r?\n/).slice(-6).join(' | ').slice(-600);
-  for (const [re, code, msg, retry] of RULES) if (re.test(stderr)) return new YtError(msg, code, retry, tail);
+  for (const [re, code, msg, retry] of RULES) {
+    if (!re.test(stderr)) continue;
+    if (code === 'bot') {
+      // Say what the site owner needs to do, based on what this server actually has configured.
+      if (tools.cookiesProblem) return new YtError(`YouTube is blocking this server. ${tools.cookiesProblem}`, 'bot', true, tail);
+      if (!tools.cookies && !config.proxyUrl) return new YtError('YouTube is blocking this server (bot check) and no YouTube cookies are set. The site owner must add them.', 'bot', true, tail);
+      return new YtError('YouTube is blocking this server (bot check) even with the current cookies. The site owner must export fresh cookies or use a proxy.', 'bot', true, tail);
+    }
+    return new YtError(msg, code, retry, tail);
+  }
   const last = stderr.split(/\r?\n/).reverse().find((l) => /error/i.test(l)) ?? stderr.trim().split(/\r?\n/).pop() ?? '';
-  const clean = last.replace(/^ERROR:\s*/i, '').replace(/\[[^\]]+\]\s*[\w-]{6,}:\s*/, '').slice(0, 200);
-  void clean;
-  return new YtError('Download failed.', 'unknown', true, tail);
+  const clean = last.replace(/^ERROR:\s*/i, '').replace(/\[[^\]]+\]\s*[\w-]{6,}:\s*/, '').trim().slice(0, 160);
+  return new YtError(clean ? `Download failed: ${clean}` : 'Download failed.', 'unknown', true, tail);
+
 }
 
 /* ------------------------------ metadata ------------------------------ */
@@ -651,18 +663,37 @@ export async function getPlaylistInfo(p: { id: string; url: string }): Promise<P
   return info;
 }
 
-/** Copies COOKIES_FILE to a writable place (hosts such as Render mount secret files read-only). */
+/** True when `text` looks like an exported Netscape cookies.txt with YouTube/Google cookies in it. */
+export function looksLikeCookies(text: string): boolean {
+  let rows = 0;
+  for (const line of text.split(/\r?\n/)) {
+    const l = line.replace(/^#HttpOnly_/, '');
+    if (!l.trim() || l.startsWith('#')) continue;
+    const f = l.split('\t');
+    if (f.length >= 7 && /(youtube|google)\.com$/i.test(f[0].replace(/^\./, ''))) rows++;
+  }
+  return rows > 0;
+}
+
+/** Copies COOKIES_FILE to a writable place (hosts such as Render mount secret files read-only) after checking it. */
 export function prepareCookies(): void {
+  tools.cookiesProblem = '';
   if (!config.cookiesFile) return;
   try {
+    const text = fs.readFileSync(config.cookiesFile, 'utf8');
+    if (!looksLikeCookies(text)) {
+      tools.cookiesProblem = 'The cookies file on the server is not valid: it must be exported YouTube cookies (starting with “# Netscape HTTP Cookie File”), not other text.';
+      log('warn', 'COOKIES_FILE is not a valid cookies.txt; ignoring it', {});
+      return;
+    }
     const dest = path.join(config.dataDir, 'cookies.txt');
     fs.mkdirSync(config.dataDir, { recursive: true });
     try { fs.rmSync(dest, { force: true }); } catch { /* ignore */ }
-    fs.copyFileSync(config.cookiesFile, dest);
-    fs.chmodSync(dest, 0o600); // the source may be read-only; yt-dlp needs to write its copy back
+    fs.writeFileSync(dest, text, { mode: 0o600 }); // the source may be read-only; yt-dlp needs to write its copy back
     tools.cookies = dest;
     log('info', 'YouTube cookies loaded');
   } catch (e) {
+    tools.cookiesProblem = 'The cookies file is missing or unreadable on the server.';
     log('warn', 'COOKIES_FILE is set but could not be read; continuing without cookies', { error: (e as Error).message });
   }
 }
