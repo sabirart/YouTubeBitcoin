@@ -38,7 +38,7 @@ git push -u origin main
 3. First build takes a few minutes. When it says **Live**, open the `https://….onrender.com` link.
 
 *Manual alternative:* New → Web Service, Runtime **Node**, Build Command
-`npm ci --include=dev --prefix server && npm ci --include=dev --prefix web && npm run build --prefix web`,
+`npm ci --include=dev --prefix server && npm ci --include=dev --prefix web && npm run build --prefix web && npm run build --prefix server`,
 Start Command `npm run start:prod --prefix server`, Health Check Path `/api/health`, then add the variables from `render.yaml`.
 
 ## 3. Plan

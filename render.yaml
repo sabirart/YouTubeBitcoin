@@ -7,7 +7,7 @@ services:
     # "starter" ($7/month, always on, 0.5 CPU) is the realistic minimum. "free" works for a demo only:
     # it sleeps after 15 idle minutes, has 0.1 CPU and may be suspended for heavy outbound traffic.
     plan: starter
-    buildCommand: npm ci --include=dev --prefix server && npm ci --include=dev --prefix web && npm run build --prefix web
+    buildCommand: npm ci --include=dev --prefix server && npm ci --include=dev --prefix web && npm run build --prefix web && npm run build --prefix server
     startCommand: npm run start:prod --prefix server
     healthCheckPath: /api/health
     autoDeploy: true
@@ -19,11 +19,14 @@ services:
       - key: TRUST_PROXY
         value: "1"
       - key: MAX_CONCURRENT
-        value: "2"
+        value: "1"
       - key: MAX_PER_CLIENT
         value: "20"
       - key: FILE_TTL_MINUTES
         value: "30"
+      # Keeps Node small so yt-dlp has room inside Render's 512 MB.
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=192
       - key: AUTO_UPDATE
         value: "1"
       # Only needed if YouTube answers "Sign in to confirm you're not a bot" (see DEPLOY.md, step 5).

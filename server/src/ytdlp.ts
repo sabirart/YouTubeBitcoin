@@ -146,7 +146,7 @@ export async function updateYtDlp(opts: { escalate?: boolean } = {}): Promise<vo
  * media URLs have been rejected with HTTP 403 at download time.
  */
 let ytClient: string | null = null;
-const CLIENT_VARIANTS: Array<string | null> = [null, 'default,web_safari', 'tv', 'web_embedded', 'android_vr', 'mweb'];
+const CLIENT_VARIANTS: Array<string | null> = [null, 'default,web_safari', 'tv', 'web_embedded'];
 let lastUpdate = 0;
 
 /** Switch to the next player client (used after a "blocked" error) and forget cached extractions. */
@@ -400,7 +400,7 @@ export function getCachedRaw(id: string): unknown | null {
   return h && Date.now() - h.at < RAW_TTL ? h.raw : null;
 }
 
-const DEFINITIVE = new Set(['private', 'age', 'region', 'members', 'live', 'invalid']);
+const DEFINITIVE = new Set(['private', 'age', 'region', 'members', 'live', 'invalid', 'cookies']);
 
 interface Attempt { promise: Promise<{ code: number | null; stdout: string; stderr: string }>; abort: () => void }
 function runInfo(url: string, client: string | null): Attempt {
@@ -424,7 +424,7 @@ function runInfo(url: string, client: string | null): Attempt {
 
 function extractRaw(url: string, skip: Array<string | null> = []): Promise<{ raw: RawInfo; client: string | null; warnings: string }> {
   const first = skip.includes(ytClient) ? CLIENT_VARIANTS.find((v) => !skip.includes(v)) ?? ytClient : ytClient;
-  const order = [first, ...CLIENT_VARIANTS.filter((v) => v !== first && !skip.includes(v))];
+  const order = [first, ...CLIENT_VARIANTS.filter((v) => v !== first && !skip.includes(v))].slice(0, config.infoMaxAttempts);
   return new Promise((resolve, reject) => {
     const attempts: Attempt[] = [];
     let next = 0, active = 0, finished = false, firstErr: YtError | null = null;
@@ -435,7 +435,7 @@ function extractRaw(url: string, skip: Array<string | null> = []): Promise<{ raw
       const client = order[next++];
       const at = runInfo(url, client);
       attempts.push(at); active++;
-      if (next < order.length) { if (timer) clearTimeout(timer); timer = setTimeout(launch, 5_000); }
+      if (next < order.length) { if (timer) clearTimeout(timer); timer = setTimeout(() => { if (active < config.infoParallel) launch(); }, 5_000); }
       void at.promise.then((r) => {
         active--;
         if (finished) return;
