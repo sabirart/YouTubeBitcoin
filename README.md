@@ -49,6 +49,10 @@ Resolutions are named by the short side of the frame (1080p means 1080 pixels on
 
 If only a few low qualities show up for a video that should have more (this can happen when YouTube's JavaScript challenge cannot be solved), a warning with a **Retry** button is shown.
 
+## Desktop app (Windows)
+
+See **[DESKTOP.md](DESKTOP.md)**: an installable app that downloads from the user's own connection (the fix for YouTube blocking hosted servers).
+
 ## Hosting it online
 
 See **[DEPLOY.md](DEPLOY.md)** for a step-by-step guide to GitHub + Render (`render.yaml` is included).

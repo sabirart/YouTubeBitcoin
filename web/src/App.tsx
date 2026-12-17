@@ -8,8 +8,8 @@ import ResultCard, { PlaylistCard, ResultSkeleton } from './components/ResultCar
 import DownloadsPanel from './components/DownloadsPanel';
 import Toasts from './components/Toasts';
 import IdlePreview from './components/IdlePreview';
-import BotPopup from './components/BotPopup';
 import About from './components/About';
+import DesktopAppDialog from './components/DesktopAppDialog';
 
 export default function App() {
   useEvents();
@@ -47,8 +47,8 @@ export default function App() {
       </main>
       )}
       <DownloadsPanel />
+      <DesktopAppDialog />
       <Toasts />
-      <BotPopup />
     </MotionConfig>
   );
 }

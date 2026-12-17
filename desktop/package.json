@@ -1,27 +1,90 @@
 {
-  "name": "youtube-downloader-desktop",
-  "productName": "YouTube Downloader",
+  "name": "youtubebitcoin-desktop",
   "version": "1.0.0",
-  "description": "YouTube Downloader for Windows",
-  "author": "YouTube Downloader",
+  "private": true,
+  "description": "YouTubeBitcoin desktop app",
+  "author": "Sabir Hussain",
   "main": "main.js",
-  "scripts": { "dist": "electron-builder --win" },
-  "dependencies": { "electron-updater": "6.8.11" },
-  "devDependencies": { "electron": "45.8.1", "electron-builder": "26.18.0" },
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
   "build": {
-    "appId": "com.youtubedownloader.desktop",
-    "files": ["main.js", "site.json"],
-    "extraResources": [
-      { "from": "node.exe", "to": "node.exe" },
-      { "from": "../server/dist", "to": "server/dist" },
-      { "from": "../server/node_modules", "to": "server/node_modules" },
-      { "from": "../server/package.json", "to": "server/package.json" },
-      { "from": "../server/assets", "to": "server/assets" },
-      { "from": "../server/bin", "to": "server/bin" },
-      { "from": "../web/dist", "to": "web/dist" }
+    "appId": "com.youtubebitcoin.desktop",
+    "productName": "YouTubeBitcoin",
+    "copyright": "Sabir Hussain",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "package.json",
+      "build/icon.png"
     ],
-    "win": { "target": "nsis" },
-    "nsis": { "oneClick": true, "perMachine": false, "artifactName": "YouTubeDownloader-Setup.${ext}" },
-    "publish": { "provider": "github", "releaseType": "release" }
+    "extraResources": [
+      {
+        "from": "../server/dist",
+        "to": "server/dist"
+      },
+      {
+        "from": "../server/node_modules",
+        "to": "server/node_modules"
+      },
+      {
+        "from": "../server/package.json",
+        "to": "server/package.json"
+      },
+      {
+        "from": "../server/assets",
+        "to": "server/assets"
+      },
+      {
+        "from": "../web/dist",
+        "to": "web/dist"
+      },
+      {
+        "from": "node",
+        "to": "node",
+        "filter": [
+          "node.exe"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "YouTubeBitcoin-Setup.exe"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "sabirart",
+        "repo": "YouTubeBitcoin",
+        "releaseType": "release"
+      }
+    ]
   }
 }

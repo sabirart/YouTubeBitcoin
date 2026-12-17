@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { AlertCircle, ClipboardPaste, Link2, RefreshCw, X } from 'lucide-react';
-import { useStore } from '../store';
+import { IS_DESKTOP, useStore } from '../store';
 import { looksLikeYouTube } from '../lib/utils';
 import { FORMAT_LABELS, MP3_BITRATES, PLAYLIST_CAPS, availableFormats, isAudio, parseKey, pickQuality, qualitiesFor, resolveFormat } from '../lib/quality';
 import type { Format } from '../types';
@@ -138,7 +138,7 @@ export default function Hero() {
 
 /** Inline messages about the list of qualities: a failed load (Download stays blocked) and a suspiciously short list. */
 function FormatNotice() {
-  const { result, formats, formatsError, retryFormats, prefs } = useStore();
+  const { result, formats, formatsError, formatsCode, retryFormats, prefs, setAppPrompt } = useStore();
   if (!result || result.type !== 'video') return null;
   const format = resolveFormat(result, prefs.format);
   if (isAudio(format)) return null;
@@ -148,6 +148,7 @@ function FormatNotice() {
       <div role="alert" className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300">
         <AlertCircle className="size-4 shrink-0" aria-hidden />
         <span className="min-w-0 flex-1">Couldn’t load the available qualities. {formatsError}</span>
+        {formatsCode === 'bot' && !IS_DESKTOP && <Button size="sm" variant="primary" onClick={() => setAppPrompt(true)}>Get the desktop app</Button>}
         <Button size="sm" onClick={() => void retryFormats()}><RefreshCw className="size-3.5" aria-hidden /> Retry</Button>
       </div>
     );

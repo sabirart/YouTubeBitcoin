@@ -12,9 +12,6 @@ services:
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
-      # Installer link shown when YouTube blocks the server (used at build time).
-      - key: VITE_INSTALLER_URL
-        sync: false
       - key: NODE_VERSION
         value: 22
       - key: HOST

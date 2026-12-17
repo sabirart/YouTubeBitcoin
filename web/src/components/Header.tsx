@@ -6,7 +6,6 @@ import { cn } from '../lib/utils';
 import { clickLink, useStore } from '../store';
 import { Button, IconButton } from './ui';
 import Brand from './Brand';
-import InstallButton from './InstallButton';
 
 const navItem = 'inline-flex h-9 select-none items-center gap-1 px-3 text-sm font-medium transition-colors hover:text-ink';
 
@@ -75,7 +74,6 @@ function ExtensionMenu() {
             className="absolute left-0 top-full z-50 mt-2 w-60 rounded-xl border border-line/15 bg-surface p-3 shadow-lg">
             <p className="px-1 text-sm text-muted">Download videos in one click from YouTube.</p>
             <SaveButton className="mt-3 w-full" />
-            <InstallButton className="mt-2 w-full" />
           </motion.div>
         )}
       </AnimatePresence>
@@ -105,7 +103,6 @@ function MobileMenu() {
             <div className="border-t border-line/15 px-4 pb-3 pt-3">
               <p className="mb-2 text-sm font-medium text-muted">Extension</p>
               <SaveButton className="w-full" />
-              <InstallButton className="mt-2 w-full" />
             </div>
           </motion.nav>
         )}

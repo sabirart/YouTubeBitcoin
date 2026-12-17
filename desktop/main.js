@@ -1,58 +1,125 @@
-const { app, BrowserWindow, shell, dialog } = require('electron');
-const { spawn, spawnSync } = require('node:child_process');
+// YouTubeBitcoin desktop app: starts the bundled local server and shows it in its own window.
+// Downloads run on this computer (the user's own internet connection) and are saved to the Downloads folder.
+const { app, BrowserWindow, Menu, dialog, shell } = require('electron');
+const { spawn } = require('node:child_process');
 const fs = require('node:fs');
+const http = require('node:http');
+const net = require('node:net');
 const path = require('node:path');
-const { autoUpdater } = require('electron-updater');
 
-const PORT = 47813;
-const SITE = require('./site.json').origin.replace(/\/+$/, '');
-const URL_ = `http://127.0.0.1:${PORT}`;
-let server, win, quitting = false;
+const UA_TAG = 'YouTubeBitcoinDesktop/' + app.getVersion();
+const SPLASH = 'data:text/html;charset=utf-8,' + encodeURIComponent(
+  '<body style="margin:0;height:100vh;display:grid;place-items:center;background:#111;color:#eee;font:15px system-ui,sans-serif">' +
+  '<div style="text-align:center"><div style="font-size:28px;font-weight:700;margin-bottom:10px">YouTubeBitcoin</div>Starting…</div></body>');
 
-function startServer() {
-  const res = process.resourcesPath;
-  const out = fs.openSync(path.join(app.getPath('userData'), 'server.log'), 'w');
-  server = spawn(path.join(res, 'node.exe'), [path.join(res, 'server', 'dist', 'index.js')], {
-    windowsHide: true,
-    stdio: ['ignore', out, out],
-    env: { ...process.env, HOST: '127.0.0.1', PORT: String(PORT), CORS_ORIGINS: `${URL_},${SITE}`,
-      DATA_DIR: path.join(app.getPath('userData'), 'data'), SAVE_DIR: app.getPath('downloads') },
+let win = null;
+let server = null;
+let quitting = false;
+
+const resourcesDir = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..');
+const serverDir = app.isPackaged ? path.join(resourcesDir, 'server') : path.join(resourcesDir, 'server');
+const nodeExe = app.isPackaged ? path.join(resourcesDir, 'node', 'node.exe') : (process.env.NODE_BINARY || 'node');
+
+function freePort(preferred) {
+  return new Promise((resolve) => {
+    const tryPort = (port) => {
+      const s = net.createServer();
+      s.once('error', () => (port === 0 ? resolve(0) : tryPort(0)));
+      s.once('listening', () => { const p = s.address().port; s.close(() => resolve(p)); });
+      s.listen(port, '127.0.0.1');
+    };
+    tryPort(preferred);
   });
-  server.on('exit', () => {
-    server = null;
+}
+
+function healthy(port) {
+  return new Promise((resolve) => {
+    const r = http.get({ host: '127.0.0.1', port, path: '/api/health', timeout: 1500 }, (res) => { res.resume(); resolve(res.statusCode === 200); });
+    r.on('error', () => resolve(false));
+    r.on('timeout', () => { r.destroy(); resolve(false); });
+  });
+}
+
+async function waitForServer(port, ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (server && server.exitCode !== null) return false;
+    if (await healthy(port)) return true;
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  return false;
+}
+
+async function startServer() {
+  const entry = path.join(serverDir, 'dist', 'index.js');
+  if (!fs.existsSync(entry)) throw new Error('The server files are missing (' + entry + ').');
+  // Port 3001 first (the Chrome extension looks there), any free port otherwise.
+  const port = await freePort(3001);
+  const userData = app.getPath('userData');
+  server = spawn(nodeExe, [entry], {
+    cwd: serverDir,
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      PORT: String(port),
+      DATA_DIR: path.join(userData, 'data'),
+      BIN_DIR: path.join(userData, 'bin'),
+      SAVE_DIR: app.getPath('downloads'),
+      SAVE_TO_FOLDER: '1',
+      AUTO_UPDATE: '1',
+      NODE_BINARY: app.isPackaged ? nodeExe : (process.env.NODE_BINARY || ''),
+    },
+  });
+  const logFile = path.join(userData, 'server.log');
+  try { fs.mkdirSync(userData, { recursive: true }); } catch { /* ignore */ }
+  const out = fs.createWriteStream(logFile, { flags: 'a' });
+  server.stdout.pipe(out); server.stderr.pipe(out);
+  server.on('exit', (code) => {
     if (quitting) return;
-    dialog.showErrorBox('YouTube Downloader stopped', `See ${path.join(app.getPath('userData'), 'server.log')}`);
+    dialog.showErrorBox('YouTubeBitcoin', 'The download engine stopped unexpectedly (code ' + code + ').\nDetails: ' + logFile);
     app.quit();
   });
+  return port;
 }
 
-async function openWindow() {
-  win = new BrowserWindow({ width: 1200, height: 800, autoHideMenuBar: true });
-  const external = (url) => { if (/^https?:/.test(url)) shell.openExternal(url); };
-  win.webContents.setWindowOpenHandler(({ url }) => { external(url); return { action: 'deny' }; });
-  win.webContents.on('will-navigate', (e, url) => {
-    if (!url.startsWith(URL_ + '/')) { e.preventDefault(); external(url); }
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1200, height: 820, minWidth: 380, minHeight: 560,
+    backgroundColor: '#111111', title: 'YouTubeBitcoin', show: false,
+    icon: path.join(__dirname, 'build', 'icon.png'),
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
-  await win.loadURL('data:text/html,<body style="font-family:sans-serif">Starting…');
-  // First start can be slow: the server updates the download engine before listening.
-  while (server && !win.isDestroyed()) {
-    try { if ((await fetch(URL_ + '/api/health')).ok) return void win.loadURL(URL_); } catch { /* not ready */ }
-    await new Promise((r) => setTimeout(r, 500));
-  }
+  win.webContents.setUserAgent(win.webContents.getUserAgent() + ' ' + UA_TAG);
+  win.once('ready-to-show', () => win.show());
+  win.loadURL(SPLASH);
+  // Links to other sites open in the normal browser, never inside the app window.
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('http://127.0.0.1:') && !url.startsWith('data:')) { e.preventDefault(); if (/^https?:/i.test(url)) shell.openExternal(url); } });
+  win.on('closed', () => { win = null; });
 }
 
-if (!app.requestSingleInstanceLock()) app.quit();
-else {
-  app.on('second-instance', () => { if (win) { win.restore(); win.focus(); } });
-  app.whenReady().then(() => {
-    app.setAsDefaultProtocolClient('youtubedownloader');
-    startServer();
-    openWindow();
-    autoUpdater.checkForUpdatesAndNotify().catch(() => {});
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  app.whenReady().then(async () => {
+    Menu.setApplicationMenu(null);
+    createWindow();
+    try {
+      const port = await startServer();
+      if (!(await waitForServer(port, 90_000))) throw new Error('The download engine did not start. See ' + path.join(app.getPath('userData'), 'server.log'));
+      if (win) win.loadURL('http://127.0.0.1:' + port + '/');
+      if (app.isPackaged) {
+        try { require('electron-updater').autoUpdater.checkForUpdatesAndNotify(); } catch { /* updates are optional */ }
+      }
+    } catch (e) {
+      dialog.showErrorBox('YouTubeBitcoin', String(e && e.message ? e.message : e));
+      app.quit();
+    }
   });
   app.on('window-all-closed', () => app.quit());
-  app.on('will-quit', () => {
-    quitting = true;
-    if (server) spawnSync('taskkill', ['/pid', String(server.pid), '/t', '/f'], { windowsHide: true });
-  });
+  app.on('before-quit', () => { quitting = true; if (server && server.exitCode === null) { try { server.kill(); } catch { /* gone */ } } });
 }

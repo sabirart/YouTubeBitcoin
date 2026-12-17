@@ -162,7 +162,7 @@ function commonArgs(client: string | null = ytClient): string[] {
   const a = ['--no-colors', '--socket-timeout', '15', '--retries', '10', '--fragment-retries', '10', '--extractor-retries', '2',
     '--retry-sleep', 'http:linear=1:8:1', '--retry-sleep', 'fragment:linear=1:8:1'];
   if (tools.ffmpeg) a.push('--ffmpeg-location', tools.ffmpeg);
-  if (tools.jsRuntime) a.push('--js-runtimes', `node:${process.execPath}`, '--remote-components', 'ejs:github');
+  if (tools.jsRuntime) a.push('--js-runtimes', `node:${config.nodePath || process.execPath}`, '--remote-components', 'ejs:github');
   if (config.proxyUrl) a.push('--proxy', config.proxyUrl);
   if (tools.cookies) a.push('--cookies', tools.cookies);
   else if (config.cookiesFromBrowser) a.push('--cookies-from-browser', config.cookiesFromBrowser);
@@ -204,7 +204,6 @@ export function explainError(full: string): YtError {
   for (const [re, code, msg, retry] of RULES) {
     if (!re.test(stderr)) continue;
     if (code === 'bot') {
-      if (!config.hosted) return new YtError('YouTube asked for a bot check on your connection. Turn off any VPN and try again later.', 'bot', true, tail);
       // Say what the site owner needs to do, based on what this server actually has configured.
       if (tools.cookiesProblem) return new YtError(`YouTube is blocking this server. ${tools.cookiesProblem}`, 'bot', true, tail);
       if (!tools.cookies && !config.proxyUrl) return new YtError('YouTube is blocking this server (bot check) and no YouTube cookies are set. The site owner must add them.', 'bot', true, tail);

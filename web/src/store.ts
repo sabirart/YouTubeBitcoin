@@ -57,6 +57,10 @@ async function saveToDisk(job: Job, again = false): Promise<void> {
   }
 }
 
+/** True inside the YouTubeBitcoin desktop app (it sets this in its user agent). */
+export const IS_DESKTOP = navigator.userAgent.includes('YouTubeBitcoinDesktop');
+let appPromptShown = false;
+
 let toastId = 0;
 // Recently loaded format lists: pasting the same link again is instant.
 const recent = new Map<string, { at: number; info: Result }>();
@@ -90,6 +94,9 @@ interface State {
   /** State of the real format list of the current video: idle (none / playlist), loading, ready or error (retry). */
   formats: 'idle' | 'loading' | 'ready' | 'error';
   formatsError: string | null;
+  formatsCode: string | null;
+  appPrompt: boolean;
+  setAppPrompt: (open: boolean) => void;
   loadFormats: (refresh?: boolean) => Promise<void>;
   retryFormats: () => Promise<void>;
   analyze: (raw: string) => Promise<void>;
@@ -118,8 +125,6 @@ interface State {
   dismissToast: (id: number) => void;
 }
 
-import { reportBot } from './lib/bot';
-
 export const useStore = create<State>((set, get) => {
   const init = loadPrefs();
   return {
@@ -145,7 +150,9 @@ export const useStore = create<State>((set, get) => {
     },
 
     url: '', setUrl: (url) => set({ url }),
-    analyzing: false, result: null, formats: 'idle', formatsError: null,
+    analyzing: false, result: null, formats: 'idle', formatsError: null, formatsCode: null,
+    appPrompt: false,
+    setAppPrompt: (open) => set({ appPrompt: open }),
     analyze: async (raw) => {
       const url = raw.trim();
       aborter?.abort();
@@ -194,7 +201,10 @@ export const useStore = create<State>((set, get) => {
           get().toast('error', (e as Error).message);
         } else {
           // Temporary problem: say so next to the dropdown and keep Download blocked until a retry works.
-          set({ formats: 'error', formatsError: (e as Error).message || 'Couldn’t load the available qualities.' });
+          const code = (e as { code?: string }).code ?? null;
+          set({ formats: 'error', formatsError: (e as Error).message || 'Couldn’t load the available qualities.', formatsCode: code });
+          // YouTube blocks the website's server: offer the desktop app once per visit (it downloads from the user's own connection).
+          if (code === 'bot' && !IS_DESKTOP && !appPromptShown) { appPromptShown = true; set({ appPrompt: true }); }
         }
       }
     },
@@ -282,7 +292,6 @@ export const useStore = create<State>((set, get) => {
 
     toasts: [],
     toast: (kind, message) => {
-      if (reportBot(message)) return; // the popup replaces the error
       const id = ++toastId;
       set({ toasts: [{ id, kind, message }] }); // one at a time: a new toast replaces the current one
       window.setTimeout(() => get().dismissToast(id), 2000);

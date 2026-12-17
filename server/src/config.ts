@@ -19,7 +19,8 @@ export const config = {
   host: process.env.HOST || '127.0.0.1', // localhost only by default
   dataDir,
   downloadsDir: path.join(dataDir, 'downloads'),
-  binDir: path.join(ROOT, 'bin'),
+  binDir: path.resolve(process.env.BIN_DIR || path.join(ROOT, 'bin')), // desktop app keeps the download engine in the user's profile
+  nodePath: process.env.NODE_BINARY || '', // Node used by yt-dlp for YouTube's JavaScript challenges (desktop app ships its own)
   assetsDir: path.join(ROOT, 'assets'),
   webDist: path.resolve(ROOT, '..', 'web', 'dist'),
   ttlMinutes: Number(process.env.FILE_TTL_MINUTES) || 60,
