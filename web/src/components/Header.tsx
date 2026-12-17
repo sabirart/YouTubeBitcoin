@@ -3,14 +3,14 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Check, ChevronDown, Download, Menu, Moon, Sun, X } from 'lucide-react';
 import { api, extensionUrl } from '../lib/api';
 import { cn } from '../lib/utils';
-import { clickLink, useStore } from '../store';
+import { IS_DESKTOP, IS_LOCAL_PAGE, clickLink, useStore } from '../store';
 import { Button, IconButton } from './ui';
 import Brand from './Brand';
 
 const navItem = 'inline-flex h-9 select-none items-center gap-1 px-3 text-sm font-medium transition-colors hover:text-ink';
 
 /** Saves the extension zip into the Downloads folder (done by the server, so no browser download). */
-function useExtensionSave() {
+export function useExtensionSave() {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const toast = useStore((s) => s.toast);
@@ -117,6 +117,8 @@ export default function Header() {
   const done = jobs.filter((j) => j.status === 'completed').length;
   const count = active > 0 ? `${done}/${jobs.length}` : String(jobs.length);
   const go = (p: 'home' | 'about') => (e: React.MouseEvent) => { e.preventDefault(); setPage(p); };
+  // The public website no longer downloads anything itself: the queue lives in the desktop app.
+  const showDownloads = IS_DESKTOP || IS_LOCAL_PAGE;
   return (
     <header className="mx-auto flex h-[4.5rem] w-full max-w-xl lg:max-w-screen-2xl items-center gap-x-2 px-4 sm:px-6 lg:px-[44px]">
       <a href="/" onClick={go('home')} aria-label="YouTubeBitcoin home" className="text-xl font-bold tracking-tight sm:text-2xl">
@@ -131,7 +133,7 @@ export default function Header() {
         <IconButton label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} onClick={toggleTheme}>
           {theme === 'dark' ? <Sun className="size-[18px]" /> : <Moon className="size-[18px]" />}
         </IconButton>
-        <Button type="button" onClick={() => setPanel(true)} aria-label={jobs.length ? `Open downloads (${count})` : 'Open downloads'} className="relative">
+        {showDownloads && <Button type="button" onClick={() => setPanel(true)} aria-label={jobs.length ? `Open downloads (${count})` : 'Open downloads'} className="relative">
           <Download className="size-[18px]" aria-hidden />
           <span className="hidden sm:inline">Downloads</span>
           {jobs.length > 0 && (
@@ -141,7 +143,7 @@ export default function Header() {
             </>
           )}
           {queuedPing > 0 && <span key={queuedPing} className="queue-ring" aria-hidden />}
-        </Button>
+        </Button>}
         <MobileMenu />
       </div>
     </header>

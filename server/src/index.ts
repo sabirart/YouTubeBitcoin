@@ -1,7 +1,6 @@
 // YouTubeBitcoin server entry: Fastify API + SSE + static web UI (when built).
 import fs from 'node:fs';
 import path from 'node:path';
-import { hostedExtensionZip, publicOrigin } from './extension.js';
 import { spawn } from 'node:child_process';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
@@ -14,6 +13,7 @@ import { HttpError, parseYouTubeUrl } from './validate.js';
 import { YtError, ensureTools, prepareCookies, getPlaylistInfo, getQuickInfo, getVideoInfo, tools, updateYtDlp } from './ytdlp.js';
 import { isAudio, type Format } from './types.js';
 
+const DESKTOP_QUEUE = '00000000-0000-4000-8000-00000000d5c0';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const FORMATS = new Set<Format>(['mp4', 'mp4best', 'webm', 'mp3', 'm4a']);
 const MP3_KBPS = new Set([128, 192, 320]);
@@ -82,6 +82,9 @@ async function main() {
   };
   /** Anonymous per-browser client id (header for fetch, query string for SSE and file links). */
   const clientId = (req: { headers: Record<string, unknown>; query: unknown }): string => {
+    // The desktop app is a single-user program on this computer: its window, the Chrome extension and the website
+    // all share ONE download queue, so a video sent from the extension appears in the app's own queue.
+    if (config.desktop) return DESKTOP_QUEUE;
     const h = req.headers['x-client-id'];
     const q = (req.query as { cid?: string } | null)?.cid;
     const id = (typeof h === 'string' ? h : q) ?? '';
@@ -237,17 +240,11 @@ async function main() {
     throw new HttpError(500, 'Couldn’t pick a free file name.');
   });
 
-  /** Normal browser download of the extension zip. On a hosted site the zip is rebuilt to point at that site. */
-  app.get('/api/extension/download', async (req, reply) => {
+  /** Normal browser download of the extension zip. It always talks to the desktop app on the user's own computer (never to this site). */
+  app.get('/api/extension/download', async (_req, reply) => {
     const src = path.join(config.assetsDir, 'YouTubeBitcoin-Extension.zip');
     if (!fs.existsSync(src)) throw new HttpError(404, 'The extension file is missing.');
-    let body: Buffer;
-    if (config.saveToFolder) body = fs.readFileSync(src); // running on the visitor's own computer: localhost build as is
-    else {
-      const origin = publicOrigin(req.headers, req.protocol);
-      if (!origin) throw new HttpError(400, 'Could not work out the site address.');
-      body = hostedExtensionZip(origin);
-    }
+    const body = fs.readFileSync(src);
     return reply
       .header('Content-Type', 'application/zip')
       .header('Content-Length', body.length)

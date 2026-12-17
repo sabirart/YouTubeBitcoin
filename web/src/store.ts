@@ -61,7 +61,7 @@ async function saveToDisk(job: Job, again = false): Promise<void> {
 /** True inside the YouTubeBitcoin desktop app (it sets this in its user agent). */
 export const IS_DESKTOP = navigator.userAgent.includes('YouTubeBitcoinDesktop');
 /** The page is served from this computer (start.bat or the desktop app), so no separate app is needed. */
-const IS_LOCAL_PAGE = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+export const IS_LOCAL_PAGE = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 let appPromptShown = false;
 
 let toastId = 0;

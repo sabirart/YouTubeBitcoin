@@ -12,7 +12,7 @@ const isWindows = /Windows/i.test(navigator.userAgent);
 const STEPS = [
   { title: 'Download and install', text: 'One click, no setup and no extra software needed.' },
   { title: 'Keep the app open', text: 'It runs quietly on your computer while you use it.' },
-  { title: 'Come back and paste your link', text: 'This page finds the app by itself and downloads through it. Files are saved to your Downloads folder.' },
+  { title: 'Add the Chrome extension', text: 'Press Download on any YouTube video. It goes straight into the app’s queue and is saved to your Downloads folder.' },
 ];
 
 /**
@@ -61,7 +61,7 @@ export default function DesktopAppDialog() {
                 <h2 id="app-title" className="mt-4 text-xl font-semibold">Open the desktop app</h2>
                 <p className="mt-2 text-sm text-muted">
                   YouTubeBitcoin is installed on this computer but is not running. Open it from your Desktop or Start menu,
-                  keep it open, then paste your link again. This page connects to it by itself.
+                  and keep it open.
                 </p>
                 <p className="mt-4 text-sm text-muted">Waiting for the app…</p>
               </>
@@ -106,7 +106,7 @@ export default function DesktopAppDialog() {
                       className={`mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-accent px-5 text-sm font-semibold text-white transition-opacity ${agree ? 'hover:opacity-90' : 'cursor-not-allowed opacity-40'}`}>
                       <MonitorDown className="size-4" aria-hidden /> Download for Windows
                     </a>
-                    <p className="mt-3 text-center text-xs text-muted">Already installed? Open YouTubeBitcoin, then paste your link again.</p>
+                    <p className="mt-3 text-center text-xs text-muted">Already installed? Just open YouTubeBitcoin and keep it running.</p>
                   </>
                 ) : (
                   <p className="mt-4 rounded-lg bg-elevated px-3 py-2 text-sm text-muted">The desktop app is for Windows for now. Open this page on a Windows computer to install it.</p>

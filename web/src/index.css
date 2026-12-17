@@ -85,3 +85,18 @@ p { text-wrap: pretty; }
   15%, 80% { opacity: 1; }
   100% { opacity: 0; --ring-angle: 360deg; }
 }
+
+/* ---------- landing page (public website) ---------- */
+.landing-glow {
+  position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: radial-gradient(50rem 28rem at 50% 42%, rgb(var(--accent) / .15), transparent 70%);
+  animation: landing-breathe 7s ease-in-out infinite;
+}
+@keyframes landing-breathe { 50% { opacity: .55; transform: scale(1.06); } }
+.landing-badge { position: relative; display: grid; place-items: center; width: 5.5rem; height: 5.5rem; animation: landing-float 6s ease-in-out infinite; }
+@keyframes landing-float { 50% { transform: translateY(-6px); } }
+.landing-ring { position: absolute; inset: 0; border-radius: 9999px; border: 1.5px solid rgb(var(--accent) / .35); animation: landing-pulse 3.4s ease-out infinite; }
+.landing-ring-2 { animation-delay: 1.7s; }
+@keyframes landing-pulse { 0% { transform: scale(.7); opacity: .9; } 100% { transform: scale(1.5); opacity: 0; } }
+.landing-accent { background: linear-gradient(90deg, rgb(var(--accent)), rgb(var(--accent-fg))); -webkit-background-clip: text; background-clip: text; color: transparent; }
+@media (prefers-reduced-motion: reduce) { .landing-glow, .landing-badge, .landing-ring { animation: none; } .landing-ring { opacity: .3; } }

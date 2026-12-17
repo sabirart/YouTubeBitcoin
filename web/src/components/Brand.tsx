@@ -4,7 +4,7 @@ import { cn } from '../lib/utils';
 export function YtIcon({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 150 106" aria-hidden className={cn('inline-block h-[0.74em] w-auto flex-none', className)}>
-      <rect width="150" height="106" rx="26" fill="#ff0000" />
+      <rect width="150" height="106" rx="30" fill="#ff0000" />
       <path d="M60 31v44l38-22z" fill="#fff" />
     </svg>
   );
