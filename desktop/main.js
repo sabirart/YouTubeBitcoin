@@ -21,7 +21,9 @@ let quitting = false;
 
 const resourcesDir = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..');
 const serverDir = app.isPackaged ? path.join(resourcesDir, 'server') : path.join(resourcesDir, 'server');
-const nodeExe = app.isPackaged ? path.join(resourcesDir, 'node', 'node.exe') : (process.env.NODE_BINARY || 'node');
+// Installed app: the download engine runs on the Electron runtime that is already part of the app
+// (ELECTRON_RUN_AS_NODE), so the user never needs Node.js or anything else installed. Developers use their own node.
+const nodeExe = app.isPackaged ? process.execPath : (process.env.NODE_BINARY || 'node');
 
 /** First free port in 3001-3005 (the website looks for the app there), otherwise any free port. */
 function freePort() {
@@ -56,18 +58,32 @@ async function waitForServer(port, ms) {
   return false;
 }
 
+/** Put the yt-dlp that ships inside the installer into the user's profile, so the first start works without internet. */
+function seedBundledTools(userData) {
+  try {
+    const bundled = path.join(resourcesDir, 'bin', 'yt-dlp.exe');
+    const target = path.join(userData, 'bin', 'yt-dlp.exe');
+    if (fs.existsSync(bundled) && !fs.existsSync(target)) {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(bundled, target);
+    }
+  } catch { /* the engine downloads it itself if this fails */ }
+}
+
 async function startServer() {
   const entry = path.join(serverDir, 'dist', 'index.js');
-  if (!fs.existsSync(entry)) throw new Error('The server files are missing (' + entry + ').');
+  if (!fs.existsSync(entry)) throw new Error('The app files are damaged. Please uninstall YouTubeBitcoin and install it again.');
   // Port 3001 first (the Chrome extension and the website look there).
   const port = await freePort();
   const userData = app.getPath('userData');
+  if (app.isPackaged) seedBundledTools(userData);
   server = spawn(nodeExe, [entry], {
     cwd: serverDir,
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: {
       ...process.env,
+      ...(app.isPackaged ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
       NODE_ENV: 'production',
       HOST: '127.0.0.1',
       PORT: String(port),
@@ -78,13 +94,20 @@ async function startServer() {
       DESKTOP_APP: '1',
       CORS_ORIGINS: [`http://127.0.0.1:${port}`, `http://localhost:${port}`, ...WEBSITES].join(','),
       AUTO_UPDATE: '1',
-      NODE_BINARY: app.isPackaged ? nodeExe : (process.env.NODE_BINARY || ''),
+      NODE_BINARY: nodeExe === 'node' ? '' : nodeExe,
     },
   });
   const logFile = path.join(userData, 'server.log');
   try { fs.mkdirSync(userData, { recursive: true }); } catch { /* ignore */ }
   const out = fs.createWriteStream(logFile, { flags: 'a' });
   server.stdout.pipe(out); server.stderr.pipe(out);
+  // Without this handler a failed start (e.g. missing file) becomes an ugly "JavaScript error in the main process" box.
+  server.on('error', (err) => {
+    if (quitting) return;
+    quitting = true;
+    dialog.showErrorBox('YouTubeBitcoin', 'The app could not start its download engine.\nPlease reinstall YouTubeBitcoin.\n\nDetails: ' + (err && err.message ? err.message : err));
+    app.quit();
+  });
   server.on('exit', (code) => {
     if (quitting) return;
     dialog.showErrorBox('YouTubeBitcoin', 'The download engine stopped unexpectedly (code ' + code + ').\nDetails: ' + logFile);

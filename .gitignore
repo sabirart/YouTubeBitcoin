@@ -6,4 +6,4 @@ server/bin
 *.log
 .DS_Store
 desktop/release
-desktop/node/node.exe
+desktop/bin

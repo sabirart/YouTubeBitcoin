@@ -6,6 +6,15 @@ internet connection instead of a hosting provider. Files are saved straight into
 When YouTube blocks the website's server, the website shows a popup (terms + **Download for Windows**) that downloads
 `YouTubeBitcoin-Setup.exe` from your latest GitHub Release.
 
+## The installer is fully self-contained
+
+The user needs **nothing** installed (no Node.js, Python, yt-dlp or ffmpeg). The installer contains the app, its own
+runtime, `yt-dlp.exe` and `ffmpeg.exe`. The build **stops with a clear message** if any part is missing, so a
+broken installer can no longer be produced.
+
+**Build it on your own PC:** double-click `build-installer.bat` (needs Node.js on *your* PC only). The result is
+`desktop\release\YouTubeBitcoin-Setup.exe`.
+
 ## One-time: the repository must be public
 
 The popup downloads the installer from
@@ -53,7 +62,7 @@ when they start and update themselves.
 * **Windows warning:** the installer is not code-signed, so Windows shows "Windows protected your PC". Click
   **More info → Run anyway**. A code-signing certificate (paid, yearly) removes this.
 * The app installs for the current user without admin rights, adds a Desktop shortcut, and starts in a few seconds.
-  The first start downloads the download engine (needs internet).
+  It works right after install; the engine keeps itself up to date when online.
 * Troubleshooting log: `%APPDATA%\YouTubeBitcoin\server.log`.
 
 ## Run it from source (developers)

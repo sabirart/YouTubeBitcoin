@@ -7,7 +7,8 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win nsis"
+    "prepare-bundle": "node scripts/prepare.cjs",
+    "dist": "node scripts/prepare.cjs && electron-builder --win nsis --publish never"
   },
   "dependencies": {
     "electron-updater": "^6.3.9"
@@ -51,10 +52,10 @@
         "to": "web/dist"
       },
       {
-        "from": "node",
-        "to": "node",
+        "from": "bin",
+        "to": "bin",
         "filter": [
-          "node.exe"
+          "yt-dlp.exe"
         ]
       }
     ],
@@ -67,7 +68,8 @@
           ]
         }
       ],
-      "icon": "build/icon.ico"
+      "icon": "build/icon.ico",
+      "executableName": "YouTubeBitcoin"
     },
     "nsis": {
       "oneClick": true,
@@ -76,7 +78,12 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "deleteAppDataOnUninstall": false,
-      "artifactName": "YouTubeBitcoin-Setup.exe"
+      "artifactName": "YouTubeBitcoin-Setup.exe",
+      "shortcutName": "YouTubeBitcoin",
+      "uninstallDisplayName": "YouTubeBitcoin",
+      "runAfterFinish": true,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
     },
     "publish": [
       {
@@ -85,6 +92,7 @@
         "repo": "YouTubeBitcoin",
         "releaseType": "release"
       }
-    ]
+    ],
+    "afterPack": "scripts/verify.cjs"
   }
 }
