@@ -10,16 +10,19 @@ import { config } from './config.js';
 import { log } from './log.js';
 import { loadJobs, saveJobs } from './store.js';
 import { HttpError, sanitizeFilename } from './validate.js';
+import { openFile, revealFile } from './os.js';
 import {
-  BLOCK_CODES, YtError, buildDownloadArgs, dropCachedInfo, explainError, getCachedRaw, getPlaylistInfo, getQuickInfo, hasVideoInfo, getVideoInfo, killTree, pickQuality, probeResolution,
+  BLOCK_CODES, YtError, buildDownloadArgs, dropCachedInfo, explainError, getCachedRaw, getPlaylistInfo, getQuickInfo, hasVideoInfo, getVideoInfo, killTree, peekInfo, pickQuality, probeResolution,
   qualitiesFor, rotateClient, spawnYtDlp,
 } from './ytdlp.js';
-import { isAudio, type Format, type Job, type Status } from './types.js';
+import { isAudio, type Format, type Job, type Quality, type Status, type VideoInfo } from './types.js';
 
 const ACTIVE: Status[] = ['fetching', 'downloading', 'merging'];
 const MEDIA = new Set(['mp4', 'webm', 'mkv', 'mp3', 'm4a', 'opus', 'ogg', 'mov']);
 const MAX_RETRIES = 3;
 const STALE_MS = 24 * 60 * 60 * 1000;
+const LOADING_TITLE = 'Loading title…';
+const INTERRUPTED = 'Download interrupted. Press retry to continue.';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 interface Runtime { abort: null | 'cancel' | 'shutdown' | 'pause'; proc: ChildProcess | null; lastEmit: number }
@@ -28,8 +31,13 @@ interface Runtime { abort: null | 'cancel' | 'shutdown' | 'pause'; proc: ChildPr
 export interface NewDownload {
   ownerId: string; url: string; videoId: string; format: Format;
   res: number | null; hfr: boolean; hdr: boolean; kbps: number | null;
+  /** Extension requests: queue at once and match the closest available quality when the format list is known. */
+  fit?: 'wish' | 'quality' | null;
+  /** false = leave the finished file in the app (no copy into the Downloads folder). Default true. */
+  autoSave?: boolean;
 }
-export type PublicJob = Omit<Job, 'ownerId'>;
+/** What the browser sees: no owner id, no file-system path (`saved` only says whether a copy is in the Downloads folder). */
+export type PublicJob = Omit<Job, 'ownerId' | 'savedPath'> & { saved: boolean };
 
 const DEFAULT_KBPS = 192;
 const mp3Size = (duration: number | null, kbps: number): number | null => (duration ? Math.round(duration * kbps * 125) : null);
@@ -43,15 +51,18 @@ function normalizeJob(j: Job & { height?: number | null }): Job {
   j.maxW ??= null;
   j.maxH ??= j.height ?? null;
   j.kbps ??= null;
+  j.savedPath ??= null;
+  j.autoSave ??= true;
+  j.fit ??= null;
   delete j.height;
   return j;
 }
 
 /** What the browser sees (no owner id, no internals). */
-export function publicJob(j: Job): Omit<Job, 'ownerId'> {
-  const { ownerId: _o, ...rest } = j;
+export function publicJob(j: Job): PublicJob {
+  const { ownerId: _o, savedPath, ...rest } = j;
   void _o;
-  return rest;
+  return { ...rest, saved: savedPath !== null };
 }
 
 export class DownloadManager extends EventEmitter {
@@ -60,20 +71,27 @@ export class DownloadManager extends EventEmitter {
   private timers = new Set<NodeJS.Timeout>();
   private noJson = new Set<string>(); // jobs where the cached-extraction shortcut failed
   private cleanupTimer?: NodeJS.Timeout;
+  private fileTimer?: NodeJS.Timeout;
+  private hydrating = new Map<string, Promise<void>>(); // jobs whose title is still being looked up
 
   /* ---------------------------- lifecycle ---------------------------- */
 
   init(): void {
     fs.mkdirSync(config.downloadsDir, { recursive: true });
-    // Anything that was running when the server stopped goes back to "queued" and resumes from its .part files.
+    // Anything that was running when the app stopped is marked as failed ("interrupted"): the person decides to retry,
+    // and the retry continues from the partial files that are still on disk.
     this.jobs = loadJobs().map(normalizeJob).map((j) => {
-      if (ACTIVE.includes(j.status)) { j.status = 'queued'; j.phase = null; j.speed = null; j.eta = null; }
+      if (ACTIVE.includes(j.status)) this.markInterrupted(j);
+      else if (j.status === 'queued') j.error = null;
       j.retryAt = null;
-      if (j.status === 'completed') j.fileAvailable = this.mainFile(j) !== null;
+      if (j.status === 'completed') j.fileAvailable = this.hasFile(j);
       return j;
     });
     this.setMaxListeners(500);
     this.cleanupTimer = setInterval(() => this.cleanup(), 60_000);
+    // Files the person deletes (or restores) in Explorer are noticed within seconds.
+    this.fileTimer = setInterval(() => this.checkFiles(), 10_000);
+    this.fileTimer.unref();
     this.cleanup();
     this.sweepOrphans();
     this.schedule();
@@ -83,9 +101,10 @@ export class DownloadManager extends EventEmitter {
 
   async shutdown(): Promise<void> {
     if (this.cleanupTimer) clearInterval(this.cleanupTimer);
+    if (this.fileTimer) clearInterval(this.fileTimer);
     for (const t of this.timers) clearTimeout(t);
     for (const rt of this.rt.values()) { rt.abort = 'shutdown'; if (rt.proc) killTree(rt.proc); }
-    for (const j of this.jobs) if (ACTIVE.includes(j.status)) j.status = 'queued';
+    for (const j of this.jobs) if (ACTIVE.includes(j.status)) this.markInterrupted(j);
     await sleep(300);
     this.persist(true);
   }
@@ -93,6 +112,10 @@ export class DownloadManager extends EventEmitter {
   /* ---------------------------- helpers ---------------------------- */
 
   private persist(immediate = false): void { saveJobs(() => this.jobs, immediate); }
+
+  private markInterrupted(j: Job): void {
+    j.status = 'failed'; j.error = INTERRUPTED; j.phase = null; j.speed = null; j.eta = null; j.retryAt = null;
+  }
 
   private touch(job: Job, immediate = false): void {
     const rt = this.rt.get(job.id);
@@ -104,7 +127,7 @@ export class DownloadManager extends EventEmitter {
   }
   private setStatus(job: Job, status: Status): void { job.status = status; this.touch(job, true); }
 
-  forOwner(ownerId: string): Array<Omit<Job, 'ownerId'>> {
+  forOwner(ownerId: string): PublicJob[] {
     return this.jobs.filter((j) => j.ownerId === ownerId).map(publicJob);
   }
   /** Returns the job only if it belongs to this client. */
@@ -128,7 +151,16 @@ export class DownloadManager extends EventEmitter {
     }
     return bestP;
   }
-  /** Resolved path of a servable file, guarded against path traversal. */
+  /** True while the finished file exists: the copy in the Downloads folder or the temporary one. */
+  private hasFile(j: Job): boolean {
+    return (j.savedPath !== null && fs.existsSync(j.savedPath)) || this.mainFile(j) !== null;
+  }
+  /** The file to hand out: the copy in the Downloads folder if it is still there, otherwise the temporary one. */
+  servePath(job: Job): string | null {
+    if (job.savedPath && fs.existsSync(job.savedPath)) return job.savedPath;
+    return this.filePath(job);
+  }
+  /** Resolved path of a servable temporary file, guarded against path traversal. */
   filePath(job: Job): string | null {
     const p = this.mainFile(job);
     if (!p) return null;
@@ -151,31 +183,29 @@ export class DownloadManager extends EventEmitter {
   async add(req: NewDownload): Promise<{ job: PublicJob; duplicate: boolean }> {
     const audio = isAudio(req.format);
     let res: number | null = null, hfr = false, hdr = false, maxW: number | null = null, maxH: number | null = null;
-    let kbps: number | null = null, label: string, est: number | null;
-    let info;
+    let kbps: number | null = null, label: string, est: number | null = null;
     let pending = false;
-    if (!audio && req.res !== null && !hasVideoInfo(req.videoId)) {
-      info = await getQuickInfo({ id: req.videoId, url: req.url });
-      pending = !info.detailed;
-    }
-    if (pending) {
-      res = req.res; hfr = req.hfr; hdr = req.hdr; label = `${res}p`; est = null;
-    } else if (audio) {
-      info = await getQuickInfo({ id: req.videoId, url: req.url }); // audio needs no format list
+    // The job must appear in the queue at once, so nothing below waits for the network: it uses whatever is already
+    // cached, and the rest (title, exact quality) is filled in by the background steps after the job exists.
+    let info: VideoInfo | null = peekInfo(req.videoId);
+    if (audio) {
       kbps = req.format === 'mp3' ? req.kbps ?? DEFAULT_KBPS : null;
       label = req.format === 'mp3' ? 'MP3' : 'M4A';
-      est = req.format === 'mp3' ? mp3Size(info.duration, kbps as number) : info.audio.m4a;
-    } else {
-      // Full format list (the page loaded it already, so this is normally a cache hit).
+      est = req.format === 'mp3' ? (info?.duration ? mp3Size(info.duration, kbps as number) : null) : info?.audio.m4a ?? null;
+    } else if (req.res !== null && !req.fit && hasVideoInfo(req.videoId)) {
+      // The page already loaded the full format list (a cache hit, so this is instant): resolve the exact quality now.
       try { info = await getVideoInfo({ id: req.videoId, url: req.url }); }
       catch (e) { if (e instanceof YtError && e.retryable) e.statusCode = 503; throw e; }
       const list = qualitiesFor(info, req.format);
-      const q = req.res === null ? pickQuality(list, { res: null, hfr: false, hdr: false })
-        : pickQuality(list.filter((x) => x.res === req.res), { res: req.res, hfr: req.hfr, hdr: req.hdr });
+      const q = pickQuality(list.filter((x) => x.res === req.res), { res: req.res, hfr: req.hfr, hdr: req.hdr });
       if (!q) throw new HttpError(422, 'That quality isn’t available in this format. Reload and choose another.');
       res = q.res; hfr = q.hfr; hdr = q.hdr; [maxW, maxH] = q.dims?.[req.format as 'mp4' | 'mp4best' | 'webm'] ?? [q.maxW, q.maxH];
       label = q.label;
       est = q.sizes[req.format as 'mp4' | 'mp4best' | 'webm'];
+    } else {
+      // Queued before the quality list is known: matched when the download starts.
+      pending = true;
+      res = req.res; hfr = req.hfr; hdr = req.hdr; label = res ? `${res}p` : 'Best';
     }
 
     const mine = this.jobs.filter((j) => j.ownerId === req.ownerId);
@@ -191,17 +221,38 @@ export class DownloadManager extends EventEmitter {
 
     const job: Job = {
       id: randomUUID(), ownerId: req.ownerId,
-      pending, url: info!.url, videoId: info!.videoId, title: info!.title, channel: info!.channel,
-      thumbnail: info!.thumbnail, duration: info!.duration,
+      pending, url: req.url, videoId: req.videoId, title: info?.title ?? LOADING_TITLE, channel: info?.channel ?? '',
+      thumbnail: info?.thumbnail ?? `https://i.ytimg.com/vi/${req.videoId}/hqdefault.jpg`, duration: info?.duration ?? null,
       format: req.format, res, hfr, hdr, maxW, maxH, kbps, qualityLabel: label,
       status: 'queued', phase: null, progress: 0, speed: null, eta: null, downloaded: 0, total: null, estSize: est,
       error: null, attempts: 0, retryAt: null, fileName: null, fileSize: null, fileAvailable: false,
+      savedPath: null, autoSave: req.autoSave !== false, fit: pending ? req.fit ?? null : null,
       createdAt: Date.now(), completedAt: null,
     };
     this.jobs.push(job);
-    this.touch(job, true);
+    this.touch(job, true);   // the browser shows it right now
     this.schedule();
+    if (!info) this.hydrate(job);
     return { job: publicJob(job), duplicate: false };
+  }
+
+  /** Looks the title up after the job is already in the queue (about 200 ms through oEmbed) and updates the row. */
+  private hydrate(job: Job): void {
+    const p = (async () => {
+      try {
+        const info = await getQuickInfo({ id: job.videoId, url: job.url });
+        if (!this.jobs.includes(job)) return;
+        job.title = info.title; job.channel = info.channel; job.duration = info.duration ?? job.duration;
+        if (job.estSize === null && isAudio(job.format)) {
+          job.estSize = job.format === 'mp3' ? (info.duration ? mp3Size(info.duration, job.kbps ?? DEFAULT_KBPS) : null) : info.audio.m4a;
+        }
+        this.touch(job, true);
+      } catch {
+        // The download itself reports a real problem (private, removed...). Only make sure the row never keeps the placeholder.
+        if (job.title === LOADING_TITLE) { job.title = `YouTube video ${job.videoId}`; this.touch(job, true); }
+      }
+    })().finally(() => this.hydrating.delete(job.id));
+    this.hydrating.set(job.id, p);
   }
 
   /**
@@ -233,6 +284,7 @@ export class DownloadManager extends EventEmitter {
         status: 'queued', phase: null, progress: 0, speed: null, eta: null, downloaded: 0, total: null,
         estSize: req.format === 'mp3' ? mp3Size(e.duration, kbps as number) : null,
         error: null, attempts: 0, retryAt: null, fileName: null, fileSize: null, fileAvailable: false,
+        savedPath: null, autoSave: true,
         createdAt: Date.now(), completedAt: null,
       };
       this.jobs.push(job);
@@ -294,6 +346,97 @@ export class DownloadManager extends EventEmitter {
     return gone.length;
   }
 
+  /**
+   * Retry for a failed download (app closed, server or internet problem, anything else). Partial files stay on disk, so the
+   * download continues where it stopped; with nothing downloaded yet it simply starts again.
+   */
+  retry(id: string, ownerId: string): Job {
+    const j = this.get(id, ownerId);
+    if (!j) throw new HttpError(404, 'Download not found.');
+    if (j.status !== 'failed') throw new HttpError(409, 'This download can’t be retried.');
+    const partial = this.listDir(id).some((n) => n !== 'info.json');
+    if (!partial) { j.progress = 0; j.downloaded = 0; j.total = null; }
+    j.error = null; j.attempts = 0; j.retryAt = null; j.speed = null; j.eta = null; j.phase = null;
+    this.noJson.delete(id);
+    this.setStatus(j, 'queued');
+    this.schedule();
+    return j;
+  }
+
+  /** The finished file is gone from the PC: download the same video again from scratch. */
+  redownload(id: string, ownerId: string): Job {
+    const j = this.get(id, ownerId);
+    if (!j) throw new HttpError(404, 'Download not found.');
+    if (j.status !== 'completed') throw new HttpError(409, 'This download can’t be started again.');
+    if (this.hasFile(j)) throw new HttpError(409, 'The file is still there.');
+    this.rmDir(id);
+    j.savedPath = null; j.fileAvailable = false; j.fileName = null; j.fileSize = null; j.completedAt = null;
+    j.progress = 0; j.downloaded = 0; j.total = null; j.speed = null; j.eta = null; j.phase = null;
+    j.error = null; j.attempts = 0; j.retryAt = null;
+    this.noJson.delete(id);
+    this.setStatus(j, 'queued');
+    this.schedule();
+    return j;
+  }
+
+  /** Path of a finished file on this computer, or an error that makes the queue offer "download again". */
+  private localFile(id: string, ownerId: string): string {
+    const j = this.get(id, ownerId);
+    if (!j || j.status !== 'completed') throw new HttpError(404, 'Download not found.');
+    if (!config.saveToFolder) throw new HttpError(409, 'Only the desktop app can open files on your computer.');
+    const p = this.servePath(j);
+    if (!p) {
+      if (j.fileAvailable) { j.fileAvailable = false; this.touch(j, true); }
+      throw new HttpError(404, 'The file is no longer on this computer.');
+    }
+    if (!j.fileAvailable) { j.fileAvailable = true; this.touch(j, true); }
+    return p;
+  }
+  /** Plays the file with the default player of the computer. */
+  play(id: string, ownerId: string): void { openFile(this.localFile(id, ownerId)); }
+  /** Opens the folder of the file and selects it. */
+  reveal(id: string, ownerId: string): void { revealFile(this.localFile(id, ownerId)); }
+
+  /** Copies the finished file into the Downloads folder (once) and drops the temporary copy. */
+  async saveToFolder(job: Job, notify = true): Promise<{ name: string; folder: string }> {
+    if (!config.saveToFolder) throw new HttpError(409, 'Saving to a folder is turned off.');
+    if (job.savedPath && fs.existsSync(job.savedPath)) return { name: path.basename(job.savedPath), folder: path.dirname(job.savedPath) };
+    const src = this.filePath(job);
+    if (!src) throw new HttpError(404, 'File expired.');
+    const base = (job.fileName ?? `${job.title}${path.extname(src)}`).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+    const ext = path.extname(base), stem = base.slice(0, base.length - ext.length);
+    fs.mkdirSync(config.saveDir, { recursive: true });
+    for (let n = 0; n < 1000; n++) {
+      const name = n === 0 ? base : `${stem} (${n})${ext}`;
+      const dest = path.join(config.saveDir, name);
+      try {
+        await fs.promises.copyFile(src, dest, fs.constants.COPYFILE_EXCL);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'EEXIST') continue;
+        throw new HttpError(500, 'Couldn’t write to the Downloads folder.');
+      }
+      job.savedPath = dest; job.fileAvailable = true;
+      this.rmDir(job.id); // the copy in Downloads is the file now
+      if (notify) this.touch(job, true);
+      return { name, folder: config.saveDir };
+    }
+    throw new HttpError(500, 'Couldn’t pick a free file name.');
+  }
+
+  /** Notices files the person deleted (or put back) outside the app, so the queue can offer "download again". */
+  checkFiles(): void {
+    let changed = false;
+    for (const j of this.jobs) {
+      if (j.status !== 'completed' || !j.savedPath) continue;
+      const here = this.hasFile(j);
+      if (here === j.fileAvailable) continue;
+      j.fileAvailable = here;
+      this.emit('event', { owner: j.ownerId, type: 'job', data: publicJob(j) });
+      changed = true;
+    }
+    if (changed) this.persist();
+  }
+
   /* ---------------------------- scheduler ---------------------------- */
 
   private schedule(): void {
@@ -318,12 +461,7 @@ export class DownloadManager extends EventEmitter {
       if (job.pending) {
         const info = await getVideoInfo({ id: job.videoId, url: job.url });
         if (rt.abort) return;
-        const at = qualitiesFor(info, job.format).filter((x) => x.res === job.res);
-        const q = pickQuality(at, { res: job.res, hfr: job.hfr, hdr: job.hdr });
-        if (!q) throw new YtError(`${job.res}p isn’t available in this format. Choose another quality.`, 'format', false);
-        [job.maxW, job.maxH] = q.dims?.[job.format as 'mp4' | 'mp4best' | 'webm'] ?? [q.maxW, q.maxH];
-        job.hfr = q.hfr; job.hdr = q.hdr; job.qualityLabel = q.label; job.duration = info.duration;
-        job.estSize = q.sizes[job.format as 'mp4' | 'mp4best' | 'webm']; job.pending = false;
+        this.resolvePending(job, info);
       }
       // Reuse the page's recent extraction (skips a slow second lookup); fall back to a fresh one if that fails.
       const raw = this.noJson.has(job.id) ? null : getCachedRaw(job.videoId);
@@ -347,6 +485,34 @@ export class DownloadManager extends EventEmitter {
       if (this.rt.get(job.id) === rt) this.rt.delete(job.id);
       this.schedule();
     }
+  }
+
+  /** Matches a job that was queued before the format list was known against the real qualities. */
+  private resolvePending(job: Job, info: VideoInfo): void {
+    job.title = info.title; job.channel = info.channel; job.duration = info.duration ?? job.duration;
+    const want = { res: job.res, hfr: job.hfr, hdr: job.hdr };
+    let q: Quality | null;
+    if (job.fit === 'quality') {
+      // A resolution picked in the extension's dropdown: the closest one overall; the file format follows what exists for it.
+      q = pickQuality(info.qualities, want);
+      if (q) job.format = job.format === 'webm' && q.has.webm ? 'webm' : q.has.avc ? 'mp4' : 'mp4best';
+    } else if (job.fit === 'wish') {
+      // The extension's toolbar button: the chosen format if the video has it, otherwise the first format it does have.
+      let list = qualitiesFor(info, job.format);
+      if (!list.length) {
+        for (const f of ['mp4', 'mp4best', 'webm'] as Format[]) { list = qualitiesFor(info, f); if (list.length) { job.format = f; break; } }
+      }
+      q = pickQuality(list, want);
+    } else {
+      const all = qualitiesFor(info, job.format);
+      q = pickQuality(job.res === null ? all : all.filter((x) => x.res === job.res), want);
+      if (!q) throw new YtError(`${job.res}p isn’t available in this format. Choose another quality.`, 'format', false);
+    }
+    if (!q) throw new YtError('No streams are available for this video.', 'format', false);
+    const key = job.format as 'mp4' | 'mp4best' | 'webm';
+    [job.maxW, job.maxH] = q.dims?.[key] ?? [q.maxW, q.maxH];
+    job.res = q.res; job.hfr = q.hfr; job.hdr = q.hdr; job.qualityLabel = q.label;
+    job.estSize = q.sizes[key]; job.pending = false;
   }
 
   private spawnJob(job: Job, rt: Runtime, args: string[]): Promise<{ code: number | null; stderr: string }> {
@@ -401,6 +567,8 @@ export class DownloadManager extends EventEmitter {
   private async finalize(job: Job): Promise<void> {
     const file = this.mainFile(job);
     if (!file) { this.fail(job, new YtError('File missing.', 'nofile', true)); return; }
+    await this.hydrating.get(job.id); // the title names the file, so wait for it if it is still being looked up
+    if (job.title === LOADING_TITLE) job.title = `YouTube video ${job.videoId}`;
     const ext = path.extname(file).slice(1);
     const want = job.format === 'mp4best' ? 'mp4' : job.format;
     if (ext !== want) { this.fail(job, new YtError(`Couldn’t produce a ${want.toUpperCase()} file.`, 'format', false)); return; }
@@ -415,6 +583,11 @@ export class DownloadManager extends EventEmitter {
     for (const n of this.listDir(job.id)) {
       const p = path.join(this.dirOf(job.id), n);
       if (p !== file) { try { fs.rmSync(p, { force: true }); } catch { /* ignore */ } }
+    }
+    // Desktop app: put the file into the Downloads folder right now, whether or not a browser tab is open.
+    if (config.saveToFolder && job.autoSave) {
+      try { await this.saveToFolder(job, false); }
+      catch (e) { log('warn', 'could not copy the finished file to the Downloads folder', { id: job.id, error: (e as Error).message }); }
     }
     this.setStatus(job, 'completed');
     log('info', 'download completed', { id: job.id, title: job.title, size, seconds: Math.round((Date.now() - job.createdAt) / 1000) });
@@ -450,14 +623,16 @@ export class DownloadManager extends EventEmitter {
     const now = Date.now();
     let changed = false;
     for (const j of this.jobs) {
-      if (j.status === 'completed' && j.fileAvailable && j.completedAt && now - j.completedAt > ttl) {
+      // Only temporary copies expire; a file saved in the Downloads folder is the person's own.
+      if (j.status === 'completed' && j.fileAvailable && !j.savedPath && j.completedAt && now - j.completedAt > ttl) {
         this.rmDir(j.id);
         j.fileAvailable = false;
         this.emit('event', { owner: j.ownerId, type: 'job', data: publicJob(j) });
         changed = true;
       }
     }
-    const stale = this.jobs.filter((j) => (j.status === 'failed' || (j.status === 'completed' && !j.fileAvailable)) && now - j.createdAt > STALE_MS);
+    // Failed downloads and expired temporary files are dropped after a day; a deleted saved file stays so it can be downloaded again.
+    const stale = this.jobs.filter((j) => (j.status === 'failed' || (j.status === 'completed' && !j.fileAvailable && !j.savedPath)) && now - j.createdAt > STALE_MS);
     for (const j of stale) {
       this.jobs = this.jobs.filter((x) => x.id !== j.id);
       this.emit('event', { owner: j.ownerId, type: 'removed', data: { id: j.id } });

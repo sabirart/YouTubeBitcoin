@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildFormatSelector, buildVideoInfo, pickQuality, qualitiesFor, defaultQuality } from '../src/ytdlp.ts';
-import type { Format } from '../src/types.ts';
+import type { Format, Job } from '../src/types.ts';
+import { DownloadManager } from '../src/downloads.ts';
 
 type Raw = Parameters<typeof buildVideoInfo>[0];
 type Fmt = NonNullable<Raw['formats']>[number];
@@ -156,4 +157,40 @@ test('R-A1: Premium streams are never offered, and audio availability is reporte
   assert.equal(info.audio.available, true);
   const noAudio = buildVideoInfo({ ...r, formats: (r.formats ?? []).filter((f) => f.vcodec !== 'none') }, 'aaaaaaaaaaa');
   assert.equal(noAudio.audio.available, false);
+});
+
+/* ---- Extension requests: queued at once, quality matched when the format list is known ---- */
+
+const pendingJob = (over: Partial<Job>): Job => ({
+  id: 'j', ownerId: 'o', pending: true, url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa', videoId: 'aaaaaaaaaaa', title: 'Loading title…', channel: '',
+  thumbnail: '', duration: null, format: 'mp4', res: 1080, hfr: false, hdr: false, maxW: null, maxH: null, kbps: null, qualityLabel: '1080p',
+  status: 'queued', phase: null, progress: 0, speed: null, eta: null, downloaded: 0, total: null, estSize: null, error: null, attempts: 0, retryAt: null,
+  fileName: null, fileSize: null, fileAvailable: false, savedPath: null, autoSave: true, fit: null, createdAt: 0, completedAt: null, ...over,
+});
+const resolve = (job: Job, info: ReturnType<typeof buildVideoInfo>) => (new DownloadManager() as unknown as { resolvePending(j: Job, i: unknown): void }).resolvePending(job, info);
+
+test('fit "quality" (dropdown): 4K is queued as MP4 with VP9/AV1, a missing resolution falls back to the closest lower one', () => {
+  const info = buildVideoInfo(landscape, 'aaaaaaaaaaa');
+  const j = pendingJob({ fit: 'quality', res: 2160 });
+  resolve(j, info);
+  assert.equal(j.res, 2160); assert.equal(j.format, 'mp4best'); assert.equal(j.pending, false); assert.equal(j.title, 't');
+  const low = buildVideoInfo(raw(ladder([[144, 256, 144], [360, 640, 360]])), 'aaaaaaaaaaa');
+  const k = pendingJob({ fit: 'quality', res: 2160 });
+  resolve(k, low);
+  assert.equal(k.res, 360); assert.equal(k.format, 'mp4'); assert.equal(k.qualityLabel, '360p');
+});
+
+test('fit "wish" (toolbar button): keeps the chosen format and resolution, or the closest lower one that has that format', () => {
+  const info = buildVideoInfo(landscape, 'aaaaaaaaaaa');
+  const j = pendingJob({ fit: 'wish', format: 'mp4', res: 2160 });
+  resolve(j, info);
+  assert.equal(j.format, 'mp4'); assert.equal(j.res, 1080); // MP4 (H.264) tops out at 1080p
+  const w = pendingJob({ fit: 'wish', format: 'webm', res: 1080 });
+  resolve(w, info);
+  assert.equal(w.format, 'webm'); assert.equal(w.res, 1080);
+});
+
+test('without fit (the web app) an unavailable resolution is still an error', () => {
+  const info = buildVideoInfo(landscape, 'aaaaaaaaaaa');
+  assert.throws(() => resolve(pendingJob({ fit: null, res: 480 }), info), /isn.t available/);
 });

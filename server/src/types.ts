@@ -37,6 +37,12 @@ export interface Job {
   fileName: string | null;
   fileSize: number | null;
   fileAvailable: boolean;
+  /** Absolute path of the copy in the user's Downloads folder (desktop app only; never sent to the browser). */
+  savedPath: string | null;
+  /** Copy the finished file into the Downloads folder automatically (default true). */
+  autoSave: boolean;
+  /** Queued before the quality list was known: how to match the request once it is ("wish" = the toolbar button, "quality" = a resolution picked in a dropdown). */
+  fit?: 'wish' | 'quality' | null;
   createdAt: number;
   completedAt: number | null;
 }

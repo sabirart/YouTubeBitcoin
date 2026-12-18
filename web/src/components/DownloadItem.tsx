@@ -1,5 +1,6 @@
+import { memo } from 'react';
 import { motion } from 'framer-motion';
-import { AlertCircle, Download, X } from 'lucide-react';
+import { AlertCircle, ArrowDownToLine, Download, FolderOpen, RotateCw, X } from 'lucide-react';
 import { useStore } from '../store';
 import type { Job } from '../types';
 import { cn, formatApprox, formatBytes, formatEta, formatSpeed } from '../lib/utils';
@@ -16,29 +17,67 @@ function statusText(j: Job): string {
   }
 }
 
-export default function DownloadItem({ job }: { job: Job }) {
-  const { cancel, save } = useStore();
+/** Half-white play triangle: no circle, no backdrop, just the shape. */
+function PlayMark() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden className="size-8 opacity-0 drop-shadow-[0_1px_3px_rgba(0,0,0,0.5)] transition-opacity duration-150 group-hover/thumb:opacity-100 group-focus-within/thumb:opacity-100">
+      <path d="M8 5.5v13a1 1 0 0 0 1.52.85l10.4-6.5a1 1 0 0 0 0-1.7L9.52 4.65A1 1 0 0 0 8 5.5Z" fill="rgba(255,255,255,0.5)" />
+    </svg>
+  );
+}
+
+function DownloadItem({ job }: { job: Job }) {
+  // One small selector per action: a progress tick of another download must not re-render this row.
+  const cancel = useStore((s) => s.cancel);
+  const save = useStore((s) => s.save);
+  const play = useStore((s) => s.play);
+  const reveal = useStore((s) => s.reveal);
+  const retry = useStore((s) => s.retry);
+  const redownload = useStore((s) => s.redownload);
+
   const done = job.status === 'completed';
   const failed = job.status === 'failed';
   const pct = Number.isFinite(job.progress) ? Math.max(0, Math.min(100, Math.floor(job.progress))) : 0;
   const waiting = job.status === 'queued' || job.status === 'fetching';
   const size = done ? formatBytes(job.fileSize) : job.total ? `${formatBytes(job.downloaded)} / ${formatBytes(job.total)}` : formatApprox(job.estSize);
 
+  const canPlay = done && job.fileAvailable && job.saved;   // finished, and the file is really on this PC
+  const gone = done && !job.fileAvailable;                  // finished, but the file was deleted (or expired)
+
   return (
-    <motion.li layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}
+    <motion.li initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}
+      style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 5.5rem' }}
       className="flex gap-3 border-b border-line/10 py-3 last:border-b-0">
-      <img src={job.thumbnail} alt="" className="aspect-video w-24 shrink-0 self-start rounded-lg bg-elevated object-cover sm:w-28" />
+      <div className="group/thumb relative aspect-video w-24 shrink-0 self-start overflow-hidden rounded-lg bg-elevated sm:w-28">
+        <img src={job.thumbnail} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+        {/* Only a finished download can be played; nothing shows while it is still downloading. */}
+        {canPlay && (
+          <button type="button" aria-label="Play video" title="Play" onClick={() => void play(job.id)}
+            className="absolute inset-0 grid cursor-pointer place-items-center outline-none">
+            <PlayMark />
+          </button>
+        )}
+        {gone && (
+          <button type="button" aria-label="Download again" title="Download again" onClick={() => void redownload(job.id)}
+            className="absolute inset-0 grid cursor-pointer place-items-center outline-none">
+            <ArrowDownToLine aria-hidden className="size-7 text-white/50 opacity-0 drop-shadow-[0_1px_3px_rgba(0,0,0,0.5)] transition-opacity duration-150 group-hover/thumb:opacity-100 group-focus-within/thumb:opacity-100" />
+          </button>
+        )}
+      </div>
 
       <div className="min-w-0 flex-1 text-left">
         <h3 className="line-clamp-2 text-sm font-semibold leading-snug">{job.title}</h3>
 
         {done || failed ? (
           failed ? (
-            <p className="mt-1 flex items-center gap-1.5 text-sm text-red-600 dark:text-red-400">
-              <AlertCircle className="size-3.5 shrink-0" aria-hidden /> {job.error ?? 'Download failed.'}
-            </p>
+            <div className="mt-1">
+              <p className="flex items-center gap-1.5 text-sm text-red-600 dark:text-red-400">
+                <AlertCircle className="size-3.5 shrink-0" aria-hidden /> {job.error ?? 'Download failed.'}
+              </p>
+              {pct > 0 && <p className="mt-0.5 text-xs text-muted tabular-nums">Retry continues from {pct}%</p>}
+            </div>
           ) : (
-            <p className="mt-1 text-sm text-muted">{job.fileAvailable ? size : 'File expired'}</p>
+            <p className="mt-1 text-sm text-muted">{job.fileAvailable ? size : job.saved ? 'File deleted from this PC' : 'File expired'}</p>
           )
         ) : (
           <div className="mt-2">
@@ -63,11 +102,22 @@ export default function DownloadItem({ job }: { job: Job }) {
       </div>
 
       <div className="flex shrink-0 items-start gap-1">
-        {done && job.fileAvailable && (
-          <IconButton label="Save file again" onClick={() => save(job.id)} className="size-8"><Download className="size-4" /></IconButton>
+        {canPlay && (
+          <IconButton label="Show in folder" title="Show in folder" onClick={() => void reveal(job.id)} className="size-8"><FolderOpen className="size-4" /></IconButton>
         )}
-        <IconButton label={done || failed ? 'Remove' : 'Cancel download'} onClick={() => void cancel(job.id)} className="size-8"><X className="size-4" /></IconButton>
+        {done && job.fileAvailable && !job.saved && (
+          <IconButton label="Save file" title="Save file" onClick={() => save(job.id)} className="size-8"><Download className="size-4" /></IconButton>
+        )}
+        {gone && (
+          <IconButton label="Download again" title="Download again" onClick={() => void redownload(job.id)} className="size-8"><Download className="size-4" /></IconButton>
+        )}
+        {failed && (
+          <IconButton label="Retry" title="Retry" onClick={() => void retry(job.id)} className="size-8"><RotateCw className="size-4" /></IconButton>
+        )}
+        <IconButton label={done || failed ? 'Remove' : 'Cancel download'} title={done || failed ? 'Remove' : 'Cancel download'} onClick={() => void cancel(job.id)} className="size-8"><X className="size-4" /></IconButton>
       </div>
     </motion.li>
   );
 }
+
+export default memo(DownloadItem);

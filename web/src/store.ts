@@ -123,6 +123,10 @@ interface State {
   resumeAll: () => Promise<void>;
   clearFinished: () => Promise<void>;
   save: (id: string) => void;
+  play: (id: string) => Promise<void>;
+  reveal: (id: string) => Promise<void>;
+  retry: (id: string) => Promise<void>;
+  redownload: (id: string) => Promise<void>;
 
   toasts: Toast[];
   toast: (kind: ToastKind, message: string) => void;
@@ -311,6 +315,16 @@ export const useStore = create<State>((set, get) => {
       try { await api.clearFinished(); } catch (e) { set({ jobs: prev }); get().toast('error', (e as Error).message); }
     },
     save: (id) => { const j = get().jobs.find((x) => x.id === id); if (j) void saveToDisk(j, true); },
+    play: async (id) => { try { await api.play(id); } catch (e) { get().toast('error', (e as Error).message); } },
+    reveal: async (id) => { try { await api.reveal(id); } catch (e) { get().toast('error', (e as Error).message); } },
+    retry: async (id) => {
+      try { const { job } = await api.retry(id); get().upsertJob(job); }
+      catch (e) { get().toast('error', (e as Error).message); }
+    },
+    redownload: async (id) => {
+      try { const { job } = await api.redownload(id); get().upsertJob(job); }
+      catch (e) { get().toast('error', (e as Error).message); }
+    },
 
     toasts: [],
     toast: (kind, message) => {

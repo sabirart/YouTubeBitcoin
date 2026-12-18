@@ -9,6 +9,8 @@ export interface Job {
   progress: number; speed: number | null; eta: number | null; downloaded: number; total: number | null;
   estSize: number | null; error: string | null; attempts: number; retryAt: number | null;
   fileName: string | null; fileSize: number | null; fileAvailable: boolean;
+  /** A copy of the finished file is in this computer's Downloads folder (desktop app). */
+  saved: boolean;
   createdAt: number; completedAt: number | null;
 }
 

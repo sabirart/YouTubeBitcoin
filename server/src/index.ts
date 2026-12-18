@@ -8,7 +8,7 @@ import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import { config } from './config.js';
 import { log } from './log.js';
-import { DownloadManager } from './downloads.js';
+import { DownloadManager, publicJob } from './downloads.js';
 import { HttpError, parseYouTubeUrl } from './validate.js';
 import { YtError, ensureTools, prepareCookies, getPlaylistInfo, getQuickInfo, getVideoInfo, tools, updateYtDlp } from './ytdlp.js';
 import { isAudio, type Format } from './types.js';
@@ -142,13 +142,24 @@ async function main() {
       const r = await dl.addPlaylist({ ownerId, listId: parsed.id, url: parsed.url, format, res, kbps });
       return r;
     }
-    const r = await dl.add({ ownerId, url: parsed.url, videoId: parsed.id, format, res, hfr, hdr, kbps });
+    // The extension queues before the format list is known and asks the app to match the closest quality afterwards.
+    const fit = body.fit === 'wish' || body.fit === 'quality' ? body.fit : null;
+    const r = await dl.add({ ownerId, url: parsed.url, videoId: parsed.id, format, res, hfr, hdr, kbps, fit, autoSave: body.save !== false });
     return { jobs: [r.job], duplicates: r.duplicate ? 1 : 0 };
   });
 
   app.post('/api/downloads/pause', async (req) => ({ paused: dl.pauseAll(clientId(req)) }));
   app.post('/api/downloads/resume', async (req) => ({ resumed: dl.resumeAll(clientId(req)) }));
   app.post('/api/downloads/clear-finished', async (req) => ({ cleared: await dl.clearFinished(clientId(req)) }));
+
+  /** Retry a failed download: continues from the partial files, or starts again when nothing was downloaded. */
+  app.post('/api/downloads/:id/retry', async (req) => ({ job: publicJob(dl.retry(idParam(req), clientId(req))) }));
+  /** The finished file was deleted from the PC: download it again. */
+  app.post('/api/downloads/:id/redownload', async (req) => ({ job: publicJob(dl.redownload(idParam(req), clientId(req))) }));
+  /** Plays the finished file in the computer's default player. */
+  app.post('/api/downloads/:id/play', async (req) => { dl.play(idParam(req), clientId(req)); return { ok: true }; });
+  /** Opens the folder of the finished file with the file selected. */
+  app.post('/api/downloads/:id/reveal', async (req) => { dl.reveal(idParam(req), clientId(req)); return { ok: true }; });
 
   /** Cancels a running download, or removes a finished/failed one. Deletes its files. */
   app.delete('/api/downloads/:id', async (req) => {
@@ -169,7 +180,7 @@ async function main() {
     for (let i = 0; i < 20; i++) {
       job = dl.get(id, owner);
       if (!job || job.status === 'failed') break;
-      if (job.status === 'completed' && job.fileAvailable) { p = dl.filePath(job); if (p) break; }
+      if (job.status === 'completed' && job.fileAvailable) { p = dl.servePath(job); if (p) break; }
       await new Promise((r) => setTimeout(r, 150));
     }
     if (!job || job.status !== 'completed' || !job.fileAvailable) throw new HttpError(404, 'File expired.');
@@ -206,38 +217,19 @@ async function main() {
     return reply.send(fs.createReadStream(p, { start, end }));
   });
 
-  /** Copies a finished file into the user's Downloads folder (server runs on their own PC), bypassing the browser. */
-  const savedAs = new Map<string, string>(); // job id -> file name already written, so the automatic save happens once
+  /** Makes sure a finished file is in the user's Downloads folder (the server normally did it already when the download finished). */
   app.post('/api/files/:id/save', async (req) => {
     if (!config.saveToFolder) throw new HttpError(409, 'Saving to a folder is turned off.');
     const id = idParam(req), owner = clientId(req);
-    const again = (req.body as { again?: unknown } | null)?.again === true;
-    const done = savedAs.get(id);
-    if (done && !again && fs.existsSync(path.join(config.saveDir, done))) return { ok: true, name: done, folder: config.saveDir };
     let job = dl.get(id, owner), p: string | null = null;
     for (let i = 0; i < 20; i++) {
       job = dl.get(id, owner);
       if (!job || job.status === 'failed') break;
-      if (job.status === 'completed' && job.fileAvailable) { p = dl.filePath(job); if (p) break; }
+      if (job.status === 'completed' && job.fileAvailable) { p = dl.servePath(job); if (p) break; }
       await new Promise((r) => setTimeout(r, 150));
     }
     if (!job || job.status !== 'completed' || !job.fileAvailable || !p) throw new HttpError(404, 'File expired.');
-    const ext = path.extname(p);
-    const base = (job.fileName ?? `${job.title}${ext}`).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
-    const stem = base.slice(0, base.length - path.extname(base).length), e = path.extname(base);
-    fs.mkdirSync(config.saveDir, { recursive: true });
-    for (let n = 0; n < 1000; n++) {
-      const name = n === 0 ? base : `${stem} (${n})${e}`;
-      const dest = path.join(config.saveDir, name);
-      try {
-        await fs.promises.copyFile(p, dest, fs.constants.COPYFILE_EXCL);
-        savedAs.set(id, name);
-        return { ok: true, name, folder: config.saveDir };
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw new HttpError(500, 'Couldn’t write to the Downloads folder.');
-      }
-    }
-    throw new HttpError(500, 'Couldn’t pick a free file name.');
+    return { ok: true, ...(await dl.saveToFolder(job)) };
   });
 
   /** Normal browser download of the extension zip. It always talks to the desktop app on the user's own computer (never to this site). */

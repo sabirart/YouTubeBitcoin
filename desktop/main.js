@@ -1,7 +1,7 @@
 // YouTubeBitcoin desktop app: starts the bundled local server and shows it in its own window.
 // Downloads run on this computer (the user's own internet connection) and are saved to the Downloads folder.
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require('electron');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
@@ -177,5 +177,15 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => { quitting = true; if (server && server.exitCode === null) { try { server.kill(); } catch { /* gone */ } } });
+  app.on('before-quit', () => {
+    quitting = true;
+    if (server && server.exitCode === null) {
+      try {
+        // Stop the download engine AND the yt-dlp / ffmpeg processes it started. A plain kill() leaves them running on
+        // Windows, and they would keep writing to the partial file that "Retry" continues from.
+        if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(server.pid), '/T', '/F'], { windowsHide: true });
+        else server.kill();
+      } catch { /* gone */ }
+    }
+  });
 }

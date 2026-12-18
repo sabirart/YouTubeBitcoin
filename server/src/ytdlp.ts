@@ -504,6 +504,15 @@ export function getVideoInfo(p: { id: string; url: string }, opts: { refresh?: b
   return job;
 }
 
+/** Whatever is already known about a video, without any network call (null when nothing is cached). */
+export function peekInfo(id: string): VideoInfo | null {
+  const full = cache.get(id);
+  if (full && Date.now() - full.at < full.ttl) return full.info;
+  const q = quickCache.get(id);
+  if (q && Date.now() - q.at < config.metaCacheMs) return q.info;
+  return null;
+}
+
 /**
  * Instant lookup through YouTube's public oEmbed endpoint (title, channel, thumbnail in ~200 ms).
  * Falls back to the full yt-dlp lookup when oEmbed can't answer (age-restricted, non-embeddable, offline).

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Pause, Play, Trash2, X } from 'lucide-react';
 import { useStore } from '../store';
@@ -6,12 +6,19 @@ import DownloadItem from './DownloadItem';
 import { Button, IconButton } from './ui';
 
 export default function DownloadsPanel() {
-  const { panelOpen, setPanel, jobs, pauseAll, resumeAll, clearFinished } = useStore();
-  const running = jobs.some((j) => j.status === 'queued' || j.status === 'fetching' || j.status === 'downloading' || j.status === 'merging');
-  const paused = jobs.some((j) => j.status === 'paused');
-  const open = jobs.filter((j) => j.status !== 'completed' && j.status !== 'failed').length;
-  const done = jobs.filter((j) => j.status === 'completed').length;
-  const finished = jobs.some((j) => j.status === 'completed' || j.status === 'failed');
+  const panelOpen = useStore((s) => s.panelOpen);
+  const setPanel = useStore((s) => s.setPanel);
+  const jobs = useStore((s) => s.jobs);
+  const pauseAll = useStore((s) => s.pauseAll);
+  const resumeAll = useStore((s) => s.resumeAll);
+  const clearFinished = useStore((s) => s.clearFinished);
+  const { running, paused, open, done, finished } = useMemo(() => ({
+    running: jobs.some((j) => j.status === 'queued' || j.status === 'fetching' || j.status === 'downloading' || j.status === 'merging'),
+    paused: jobs.some((j) => j.status === 'paused'),
+    open: jobs.filter((j) => j.status !== 'completed' && j.status !== 'failed').length,
+    done: jobs.filter((j) => j.status === 'completed').length,
+    finished: jobs.some((j) => j.status === 'completed' || j.status === 'failed'),
+  }), [jobs]);
 
   useEffect(() => {
     if (!panelOpen) return;

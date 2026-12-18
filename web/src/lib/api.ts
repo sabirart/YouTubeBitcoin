@@ -39,6 +39,14 @@ export const api = {
   saveToFolder: (id: string, again = false) => req<{ ok: true; name: string; folder: string }>(`/files/${id}/save`, { method: 'POST', body: JSON.stringify({ again }) }),
   saveExtension: () => req<{ ok: true; name: string; folder: string }>('/extension/save', { method: 'POST', body: '{}' }),
   clearFinished: () => req('/downloads/clear-finished', { method: 'POST', body: '{}' }),
+  /** Plays the finished file in the computer's default player. */
+  play: (id: string) => req(`/downloads/${id}/play`, { method: 'POST', body: '{}' }),
+  /** Opens the file's folder with the file selected. */
+  reveal: (id: string) => req(`/downloads/${id}/reveal`, { method: 'POST', body: '{}' }),
+  /** Continues a failed download where it stopped (or starts it again when nothing was downloaded). */
+  retry: (id: string) => req<{ job: Job }>(`/downloads/${id}/retry`, { method: 'POST', body: '{}' }),
+  /** The file was deleted from the computer: download it again. */
+  redownload: (id: string) => req<{ job: Job }>(`/downloads/${id}/redownload`, { method: 'POST', body: '{}' }),
 };
 
 export const fileUrl = (id: string) => `${base}/api/files/${id}?cid=${clientId()}`;
