@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { Suspense, lazy, useEffect } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { IS_DESKTOP, IS_LOCAL_PAGE, useStore } from './store';
 import { useEvents } from './lib/useEvents';
@@ -8,9 +8,9 @@ import ResultCard, { PlaylistCard, ResultSkeleton } from './components/ResultCar
 import DownloadsPanel from './components/DownloadsPanel';
 import Toasts from './components/Toasts';
 import IdlePreview from './components/IdlePreview';
-import About from './components/About';
 import DesktopAppDialog from './components/DesktopAppDialog';
-import Landing from './components/Landing';
+const About = lazy(() => import('./components/About'));
+const Landing = lazy(() => import('./components/Landing'));
 
 /** The public website is only a landing page; the downloader itself (link box, formats, queue) is the desktop app. */
 const LANDING_ONLY = !IS_DESKTOP && !IS_LOCAL_PAGE;
@@ -28,7 +28,7 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <Header />
-      {page === 'about' ? <About /> : LANDING_ONLY ? <Landing /> : (
+      {page === 'about' ? <Suspense fallback={null}><About /></Suspense> : LANDING_ONLY ? <Suspense fallback={null}><Landing /></Suspense> : (
       <main className="mx-auto grid min-h-[calc(100dvh-4.5rem)] w-full max-w-xl lg:max-w-screen-2xl grid-cols-1 content-start gap-10 px-4 pb-12 pt-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,34rem)] lg:content-center lg:items-center lg:gap-16 lg:px-[44px] lg:pt-0">
         <div className="min-w-0">
           <Hero />
@@ -44,7 +44,7 @@ export default function App() {
               </motion.div>
             ) : (
               // The empty preview is decoration: on small screens it would only push the page down.
-              <motion.div key="idle" className="hidden lg:block" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}><div className="ml-auto w-[clamp(17rem,min(28vw,58vh),25rem)]"><IdlePreview /></div></motion.div>
+              <motion.div key="idle" className="hidden lg:block" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}><IdlePreview /></motion.div>
             )}
           </AnimatePresence>
         </div>

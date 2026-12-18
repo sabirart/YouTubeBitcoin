@@ -70,12 +70,11 @@ function DownloadItem({ job }: { job: Job }) {
 
         {done || failed ? (
           failed ? (
-            <div className="mt-1">
-              <p className="flex items-center gap-1.5 text-sm text-red-600 dark:text-red-400">
-                <AlertCircle className="size-3.5 shrink-0" aria-hidden /> {job.error ?? 'Download failed.'}
-              </p>
-              {pct > 0 && <p className="mt-0.5 text-xs text-muted tabular-nums">Retry continues from {pct}%</p>}
-            </div>
+            <p className="mt-1 flex items-center gap-1 whitespace-nowrap text-xs text-red-600 dark:text-red-400" title={job.error ?? 'Download failed.'}>
+              <AlertCircle className="size-3 shrink-0" aria-hidden />
+              <span className="min-w-0 truncate">{job.error ?? 'Download failed.'}</span>
+              {pct > 0 && <span className="shrink-0 text-muted tabular-nums">· resumes at {pct}%</span>}
+            </p>
           ) : (
             <p className="mt-1 text-sm text-muted">{job.fileAvailable ? size : job.saved ? 'File deleted from this PC' : 'File expired'}</p>
           )

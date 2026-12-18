@@ -63,9 +63,9 @@ p { text-wrap: pretty; }
 }
 
 /* ---------- idle placeholder animation (pure CSS) ---------- */
-.idle-media { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12%; padding-top: 0; }
+.idle-media { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12%; padding-top: 0; container-type: inline-size; background: rgb(var(--elevated)); }
 .idle-play { width: 23%; aspect-ratio: 150 / 106; border-radius: 22%; background: #ff0000; display: grid; place-items: center; }
-.idle-play span { margin-left: 8%; width: 0; height: 0; border-style: solid; border-width: 0.9em 0 0.9em 1.5em; border-color: transparent transparent transparent #fff; font-size: clamp(0.7rem, 2.4vw, 1.4rem); }
+.idle-play span { margin-left: 8%; width: 0; height: 0; border-style: solid; border-width: 0.9em 0 0.9em 1.5em; border-color: transparent transparent transparent #fff; font-size: clamp(0.7rem, 4.6cqw, 1.6rem); }
 .idle-track { margin-top: 6%; width: 62.5%; height: 10px; border-radius: 999px; background: rgb(var(--elevated)); overflow: hidden; }
 .idle-fill { height: 100%; width: 0; border-radius: 999px; background: #ff0000; animation: idle-fill 5s ease-in-out infinite; }
 @keyframes idle-fill { 0% { width: 0; } 85%, 100% { width: 100%; } }

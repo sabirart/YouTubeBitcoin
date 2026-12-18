@@ -13,16 +13,26 @@ import { HttpError, sanitizeFilename } from './validate.js';
 import { openFile, revealFile } from './os.js';
 import {
   BLOCK_CODES, YtError, buildDownloadArgs, dropCachedInfo, explainError, getCachedRaw, getPlaylistInfo, getQuickInfo, hasVideoInfo, getVideoInfo, killTree, peekInfo, pickQuality, probeResolution,
-  qualitiesFor, rotateClient, spawnYtDlp,
+  qualitiesFor, rotateClient, spawnYtDlp, toolsIdle,
 } from './ytdlp.js';
 import { isAudio, type Format, type Job, type Quality, type Status, type VideoInfo } from './types.js';
 
 const ACTIVE: Status[] = ['fetching', 'downloading', 'merging'];
 const MEDIA = new Set(['mp4', 'webm', 'mkv', 'mp3', 'm4a', 'opus', 'ogg', 'mov']);
-const MAX_RETRIES = 3;
+// Every failure is retried automatically; only how often differs. The counter restarts whenever a try made progress,
+// so a download that keeps moving is never given up, while one that cannot start is not retried forever.
+const MAX_RETRIES = 5;
+const NETWORK_RETRIES = 10;                 // no internet for a moment: keep trying a little longer
+const CONFIRM_RETRIES = 1;                  // private / removed / age-restricted...: one fresh look to be sure, then stop
+const SHORT_RETRIES = 2;                    // "quality not available": a fresh format list sometimes has it
+const CONFIRM_CODES = new Set(['private', 'age', 'region', 'members', 'live', 'invalid', 'cookies', 'removed']);
+const SOFT_CODES = new Set(['network', 'stall', 'ratelimit']);   // connection hiccups: the saved lookup is still good, so the retry reuses it
+const retryDelay = (n: number): number => Math.min(6000, 800 * n);   // 0.8s, 1.6s, 2.4s ... up to 6s
+const PREPARE_TIMEOUT_MS = 40_000;          // the lookup before a download may not keep the row on "Preparing" longer than this
+const STALL_MS = 40_000;                    // a running yt-dlp that reports no progress for this long is restarted
 const STALE_MS = 24 * 60 * 60 * 1000;
 const LOADING_TITLE = 'Loading title…';
-const INTERRUPTED = 'Download interrupted. Press retry to continue.';
+const INTERRUPTED = 'Download interrupted. Press retry to continue.'; // only found in state files written by older versions
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 interface Runtime { abort: null | 'cancel' | 'shutdown' | 'pause'; proc: ChildProcess | null; lastEmit: number }
@@ -69,19 +79,19 @@ export class DownloadManager extends EventEmitter {
   jobs: Job[] = [];
   private rt = new Map<string, Runtime>();
   private timers = new Set<NodeJS.Timeout>();
-  private noJson = new Set<string>(); // jobs where the cached-extraction shortcut failed
   private cleanupTimer?: NodeJS.Timeout;
   private fileTimer?: NodeJS.Timeout;
   private hydrating = new Map<string, Promise<void>>(); // jobs whose title is still being looked up
+  private lastCode = new Map<string, string>();            // why each job's last try failed (decides how its retry starts)
 
   /* ---------------------------- lifecycle ---------------------------- */
 
   init(): void {
     fs.mkdirSync(config.downloadsDir, { recursive: true });
-    // Anything that was running when the app stopped is marked as failed ("interrupted"): the person decides to retry,
-    // and the retry continues from the partial files that are still on disk.
+    // Anything that was running when the app stopped simply continues: it goes back to the queue and picks up from the
+    // partial files that are still on disk (older versions marked such downloads as failed).
     this.jobs = loadJobs().map(normalizeJob).map((j) => {
-      if (ACTIVE.includes(j.status)) this.markInterrupted(j);
+      if (ACTIVE.includes(j.status) || (j.status === 'failed' && j.error === INTERRUPTED)) this.markInterrupted(j);
       else if (j.status === 'queued') j.error = null;
       j.retryAt = null;
       if (j.status === 'completed') j.fileAvailable = this.hasFile(j);
@@ -113,8 +123,9 @@ export class DownloadManager extends EventEmitter {
 
   private persist(immediate = false): void { saveJobs(() => this.jobs, immediate); }
 
+  /** Puts a download that was cut off (app closed, PC restarted) back in the queue; it continues where it stopped. */
   private markInterrupted(j: Job): void {
-    j.status = 'failed'; j.error = INTERRUPTED; j.phase = null; j.speed = null; j.eta = null; j.retryAt = null;
+    j.status = 'queued'; j.error = null; j.phase = null; j.speed = null; j.eta = null; j.retryAt = null; j.attempts = 0;
   }
 
   private touch(job: Job, immediate = false): void {
@@ -233,6 +244,8 @@ export class DownloadManager extends EventEmitter {
     this.touch(job, true);   // the browser shows it right now
     this.schedule();
     if (!info) this.hydrate(job);
+    // Start the format lookup now, so it is already done (or well under way) when the download gets its turn.
+    if (!hasVideoInfo(req.videoId)) void getVideoInfo({ id: req.videoId, url: req.url }).catch(() => undefined);
     return { job: publicJob(job), duplicate: false };
   }
 
@@ -357,7 +370,6 @@ export class DownloadManager extends EventEmitter {
     const partial = this.listDir(id).some((n) => n !== 'info.json');
     if (!partial) { j.progress = 0; j.downloaded = 0; j.total = null; }
     j.error = null; j.attempts = 0; j.retryAt = null; j.speed = null; j.eta = null; j.phase = null;
-    this.noJson.delete(id);
     this.setStatus(j, 'queued');
     this.schedule();
     return j;
@@ -373,7 +385,6 @@ export class DownloadManager extends EventEmitter {
     j.savedPath = null; j.fileAvailable = false; j.fileName = null; j.fileSize = null; j.completedAt = null;
     j.progress = 0; j.downloaded = 0; j.total = null; j.speed = null; j.eta = null; j.phase = null;
     j.error = null; j.attempts = 0; j.retryAt = null;
-    this.noJson.delete(id);
     this.setStatus(j, 'queued');
     this.schedule();
     return j;
@@ -450,40 +461,63 @@ export class DownloadManager extends EventEmitter {
     }
   }
 
+  /**
+   * One try of a download. The slow part (the YouTube lookup) is shared and hedged across player clients, the result is
+   * handed to yt-dlp as a file (so it never looks the video up a second time) and a lookup that hangs is abandoned
+   * after PREPARE_TIMEOUT_MS instead of leaving the row on "Preparing". A failure goes to fail(), which retries.
+   */
   private async run(job: Job): Promise<void> {
     const rt: Runtime = { abort: null, proc: null, lastEmit: 0 };
     this.rt.set(job.id, rt);
     job.error = null; job.retryAt = null; job.phase = 'download';
     this.setStatus(job, 'fetching');
+    const bytesBefore = job.downloaded;
     try {
       const dir = this.dirOf(job.id);
       fs.mkdirSync(dir, { recursive: true });
-      if (job.pending) {
-        const info = await getVideoInfo({ id: job.videoId, url: job.url });
-        if (rt.abort) return;
-        this.resolvePending(job, info);
-      }
-      // Reuse the page's recent extraction (skips a slow second lookup); fall back to a fresh one if that fails.
-      const raw = this.noJson.has(job.id) ? null : getCachedRaw(job.videoId);
+      // A retry never trusts the earlier lookup (its stream links may be what failed) and asks the other YouTube clients.
+      const fresh = job.attempts > 0 && !SOFT_CODES.has(this.lastCode.get(job.id) ?? '');
+      // Every other later retry skips the saved lookup and lets yt-dlp do its own: a last resort when the saved one keeps failing.
+      const direct = job.attempts >= 2 && job.attempts % 2 === 0 && !job.pending;
       let infoJson: string | undefined;
-      if (raw) { infoJson = path.join(dir, 'info.json'); fs.writeFileSync(infoJson, JSON.stringify(raw)); }
+      if (!direct) {
+        const info = await this.prepare(job, fresh);
+        if (rt.abort) return;
+        if (job.pending) this.resolvePending(job, info);
+        const raw = getCachedRaw(job.videoId);
+        if (raw) { infoJson = path.join(dir, 'info.json'); fs.writeFileSync(infoJson, JSON.stringify(raw)); }
+      }
+      await toolsIdle(); // never start yt-dlp while it is replacing its own file
+      if (rt.abort) return;
       const args = buildDownloadArgs(job, path.join(dir, `${job.id}.%(ext)s`), infoJson);
       this.setStatus(job, 'downloading');
       const res = await this.spawnJob(job, rt, args);
       if (rt.abort) return;
       if (res.code === 0) await this.finalize(job);
-      else if (infoJson) {
-        this.noJson.add(job.id);
-        log('info', 'cached extraction failed, retrying fresh', { id: job.id });
-        job.progress = 0; job.downloaded = 0;
-        this.setStatus(job, 'queued');
-      } else this.fail(job, explainError(res.stderr));
+      else {
+        if (job.downloaded - bytesBefore > 256 * 1024) job.attempts = 0; // it was moving: this is not a stuck download
+        this.fail(job, explainError(res.stderr));
+      }
     } catch (e) {
       if (rt.abort) return;
       this.fail(job, e instanceof YtError ? e : explainError(String((e as Error).message)));
     } finally {
       if (this.rt.get(job.id) === rt) this.rt.delete(job.id);
       this.schedule();
+    }
+  }
+
+  /** The video's format list, from the cache when it is there. Gives up after PREPARE_TIMEOUT_MS (the lookup itself keeps running for the next try). */
+  private async prepare(job: Job, fresh: boolean): Promise<VideoInfo> {
+    if (fresh) dropCachedInfo(job.videoId);
+    let timer: NodeJS.Timeout | undefined;
+    const slow = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new YtError('Taking too long. No progress.', 'stall', true)), PREPARE_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([getVideoInfo({ id: job.videoId, url: job.url }, { refresh: fresh }), slow]);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -551,16 +585,29 @@ export class DownloadManager extends EventEmitter {
         }
       };
 
+      // Watchdog: yt-dlp prints a progress line many times a second while it works. If nothing arrives for STALL_MS
+      // (and it is not merging, which is silent by nature), it is stuck: stop it so the retry can start fresh.
+      let lastSign = Date.now(), stalled = false;
+      const watchdog = setInterval(() => {
+        if (job.status === 'merging') { lastSign = Date.now(); return; }
+        if (Date.now() - lastSign > STALL_MS && !stalled) { stalled = true; killTree(proc); }
+      }, 4000);
+      watchdog.unref();
+
       proc.stdout!.setEncoding('utf8');
       proc.stdout!.on('data', (c: string) => {
+        lastSign = Date.now();
         buf += c;
         let i: number;
         while ((i = buf.indexOf('\n')) >= 0) { onLine(buf.slice(0, i).replace(/\r$/, '')); buf = buf.slice(i + 1); }
       });
       proc.stderr!.setEncoding('utf8');
       proc.stderr!.on('data', (c: string) => { stderr = (stderr + c).slice(-8000); });
-      proc.on('error', (e) => { rt.proc = null; resolve({ code: -1, stderr: String(e) }); });
-      proc.on('close', (code) => { rt.proc = null; resolve({ code, stderr }); });
+      proc.on('error', (e) => { clearInterval(watchdog); rt.proc = null; resolve({ code: -1, stderr: String(e) }); });
+      proc.on('close', (code) => {
+        clearInterval(watchdog); rt.proc = null;
+        resolve({ code: stalled ? -3 : code, stderr: stalled ? `${stderr}\nERROR: timed out, no progress` : stderr });
+      });
     });
   }
 
@@ -593,19 +640,27 @@ export class DownloadManager extends EventEmitter {
     log('info', 'download completed', { id: job.id, title: job.title, size, seconds: Math.round((Date.now() - job.createdAt) / 1000) });
   }
 
-  /** Retryable errors back off exponentially (4s, 8s, 16s); everything else fails right away. */
+  /** How many automatic retries a failure gets. */
+  private retriesFor(err: YtError): number {
+    if (CONFIRM_CODES.has(err.code)) return CONFIRM_RETRIES;
+    if (err.code === 'format') return SHORT_RETRIES;
+    return err.code === 'network' || err.code === 'stall' ? NETWORK_RETRIES : MAX_RETRIES;
+  }
+
+  /** Any failure is retried automatically after a short pause; the row says so in a few words. Only when the tries run out does it show an error. */
   private fail(job: Job, err: YtError): void {
     job.speed = null; job.eta = null; job.phase = null;
-    if (err.retryable && job.attempts < MAX_RETRIES) {
+    const max = this.retriesFor(err);
+    this.lastCode.set(job.id, err.code);
+    if (job.attempts < max) {
       job.attempts++;
-      if (BLOCK_CODES.has(err.code)) {
-        // Retrying the same blocked client would fail the same way: use another one and extract fresh stream URLs.
-        rotateClient(); dropCachedInfo(job.videoId); this.noJson.add(job.id);
-      }
-      const delay = 2000 * 2 ** job.attempts;
+      // A blocked player client would fail the same way again: switch to another one (the next try also looks the video up afresh).
+      if (BLOCK_CODES.has(err.code) || err.code === 'bot') rotateClient();
+      const delay = retryDelay(job.attempts);
       job.retryAt = Date.now() + delay;
-      job.error = `Retrying in ${Math.round(delay / 1000)}s`;
+      job.error = `Retrying (${job.attempts}/${max})…`;
       this.setStatus(job, 'queued');
+      log('info', 'download failed, retrying', { id: job.id, code: err.code, attempt: job.attempts, of: max, detail: err.detail });
       const t = setTimeout(() => { this.timers.delete(t); this.schedule(); }, delay + 50);
       this.timers.add(t);
     } else {

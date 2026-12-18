@@ -48,7 +48,7 @@ function freePort() {
 
 function healthy(port) {
   return new Promise((resolve) => {
-    const r = http.get({ host: '127.0.0.1', port, path: '/api/health', timeout: 1500 }, (res) => { res.resume(); resolve(res.statusCode === 200); });
+    const r = http.get({ host: '127.0.0.1', port, path: '/api/health', timeout: 1000 }, (res) => { res.resume(); resolve(res.statusCode === 200); });
     r.on('error', () => resolve(false));
     r.on('timeout', () => { r.destroy(); resolve(false); });
   });
@@ -59,7 +59,7 @@ async function waitForServer(port, ms) {
   while (Date.now() < end) {
     if (server && server.exitCode !== null) return false;
     if (await healthy(port)) return true;
-    await new Promise((r) => setTimeout(r, 400));
+    await new Promise((r) => setTimeout(r, 120));
   }
   return false;
 }
@@ -160,13 +160,16 @@ function createWindow() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  // The download engine starts at once, in parallel with Electron's own start-up (they used to run one after the other).
+  const engine = startServer().then(async (port) => ({ port, ok: await waitForServer(port, 90_000) }));
+  engine.catch(() => { /* reported below, once the window exists */ });
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
     createWindow();
     try {
-      const port = await startServer();
-      if (!(await waitForServer(port, 90_000))) throw new Error('The download engine did not start. See ' + path.join(app.getPath('userData'), 'server.log'));
+      const { port, ok } = await engine;
+      if (!ok) throw new Error('The download engine did not start. See ' + path.join(app.getPath('userData'), 'server.log'));
       if (win) win.loadURL('http://127.0.0.1:' + port + '/');
       if (app.isPackaged) {
         try { require('electron-updater').autoUpdater.checkForUpdatesAndNotify(); } catch { /* updates are optional */ }

@@ -75,6 +75,24 @@ async function readVersion(cmd: string): Promise<string> {
   return r.code === 0 ? r.stdout.trim() : '';
 }
 
+/**
+ * Version of our own managed yt-dlp binary. Starting yt-dlp.exe only to read its version takes seconds on Windows
+ * (it unpacks itself and the virus scanner looks at it), so the answer is remembered next to the binary and reused
+ * as long as the file has the same size and modification time.
+ */
+const versionCacheFile = () => path.join(config.binDir, 'yt-dlp.version.json');
+async function readManagedVersion(bin: string): Promise<string> {
+  let sig = '';
+  try { const st = fs.statSync(bin); sig = `${st.size}:${Math.round(st.mtimeMs)}`; } catch { return ''; }
+  try {
+    const c = JSON.parse(fs.readFileSync(versionCacheFile(), 'utf8')) as { sig?: string; version?: string };
+    if (c.sig === sig && c.version) return c.version;
+  } catch { /* no cache yet */ }
+  const v = await readVersion(bin);
+  if (v) { try { fs.writeFileSync(versionCacheFile(), JSON.stringify({ sig, version: v })); } catch { /* read-only folder: just slower next time */ } }
+  return v;
+}
+
 /** Locate (or download) yt-dlp and locate ffmpeg. Throws if yt-dlp cannot be provided. */
 export async function ensureTools(): Promise<void> {
   fs.mkdirSync(config.binDir, { recursive: true });
@@ -88,13 +106,13 @@ export async function ensureTools(): Promise<void> {
     if (v) { tools.ytdlp = explicit; tools.version = v; tools.managed = false; }
   }
   if (!tools.version && fs.existsSync(local)) {
-    const v = await readVersion(local);
+    const v = await readManagedVersion(local);
     if (v) { tools.ytdlp = local; tools.version = v; tools.managed = true; }
   }
   if (!tools.version) {
     try {
       await downloadBinary(local);
-      const v = await readVersion(local);
+      const v = await readManagedVersion(local);
       if (v) { tools.ytdlp = local; tools.version = v; tools.managed = true; }
     } catch (e) {
       log('warn', 'could not download yt-dlp, trying the one on PATH', { error: (e as Error).message });
@@ -126,19 +144,38 @@ export async function ensureTools(): Promise<void> {
  * Self-update (works for the standalone binary). Safe to call repeatedly.
  * With `escalate`, a stable build that is already the latest is switched to nightly: YouTube fixes land there first.
  */
-export async function updateYtDlp(opts: { escalate?: boolean } = {}): Promise<void> {
-  const before = tools.version;
-  lastUpdate = Date.now();
-  let r = await exec(tools.ytdlp, ['--update-to', config.ytdlpChannel], 180_000);
-  let after = (await readVersion(tools.ytdlp)) || before;
-  if (opts.escalate && after === before && config.ytdlpChannel !== 'nightly') {
-    r = await exec(tools.ytdlp, ['--update-to', 'nightly'], 180_000);
-    after = (await readVersion(tools.ytdlp)) || before;
-  }
-  tools.version = after;
-  tools.jsRuntime = tools.version >= '2025.11.12';
-  log('info', 'yt-dlp update check finished', { before, after: tools.version, code: r.code });
+export function updateYtDlp(opts: { escalate?: boolean } = {}): Promise<void> {
+  if (updating) return updating;
+  updating = (async () => {
+    const before = tools.version;
+    lastUpdate = Date.now();
+    let r = await exec(tools.ytdlp, ['--update-to', config.ytdlpChannel], 180_000);
+    let after = (await readVersion(tools.ytdlp)) || before;
+    if (opts.escalate && after === before && config.ytdlpChannel !== 'nightly') {
+      r = await exec(tools.ytdlp, ['--update-to', 'nightly'], 180_000);
+      after = (await readVersion(tools.ytdlp)) || before;
+    }
+    tools.version = after;
+    tools.jsRuntime = tools.version >= '2025.11.12';
+    markUpdateChecked();
+    if (tools.managed) await readManagedVersion(tools.ytdlp); // refreshes the remembered version for the new binary
+    log('info', 'yt-dlp update check finished', { before, after: tools.version, code: r.code });
+  })().finally(() => { updating = null; });
+  return updating;
 }
+
+/** While yt-dlp replaces its own file, nothing may start it: callers wait here first (almost always resolves at once). */
+let updating: Promise<void> | null = null;
+export const toolsIdle = (): Promise<void> => (updating ? updating.catch(() => undefined) : Promise.resolve());
+
+const updateStamp = () => path.join(config.binDir, '.last-update-check');
+function markUpdateChecked(): void { try { fs.writeFileSync(updateStamp(), String(Date.now())); } catch { /* ignore */ } }
+/** True when the last update check is older than the update interval (it survives restarts, so a quick app start never waits for it). */
+export function updateDue(): boolean {
+  try { return Date.now() - fs.statSync(updateStamp()).mtimeMs > config.updateIntervalMs; } catch { return true; }
+}
+/** Starts yt-dlp once in the background so the first real lookup does not pay for its cold start. */
+export function warmUp(): void { void exec(tools.ytdlp, ['--version'], 30_000); }
 
 /**
  * YouTube player client that last worked. `null` = yt-dlp's own default, which its maintainers keep current.
@@ -159,8 +196,10 @@ export function rotateClient(): void {
 export function dropCachedInfo(id: string): void { rawCache.delete(id); cache.delete(id); }
 
 function commonArgs(client: string | null = ytClient): string[] {
-  const a = ['--no-colors', '--socket-timeout', '15', '--retries', '10', '--fragment-retries', '10', '--extractor-retries', '2',
-    '--retry-sleep', 'http:linear=1:8:1', '--retry-sleep', 'fragment:linear=1:8:1'];
+  // Kept short on purpose: the app itself retries failed downloads right away (with a fresh lookup), so yt-dlp must not
+  // sit in silent internal retries for minutes while the queue says "Preparing".
+  const a = ['--no-colors', '--socket-timeout', '10', '--retries', '3', '--fragment-retries', '5', '--extractor-retries', '1',
+    '--retry-sleep', 'http:linear=1:3:1', '--retry-sleep', 'fragment:linear=1:3:1'];
   if (tools.ffmpeg) a.push('--ffmpeg-location', tools.ffmpeg);
   if (tools.jsRuntime) a.push('--js-runtimes', `node:${config.nodePath || process.execPath}`, '--remote-components', 'ejs:github');
   if (config.proxyUrl) a.push('--proxy', config.proxyUrl);
@@ -176,9 +215,9 @@ function commonArgs(client: string | null = ytClient): string[] {
 const errorLines = (stderr: string) => stderr.split(/\r?\n/).filter((l) => /^ERROR/i.test(l)).join('\n') || stderr;
 
 const RULES: Array<[RegExp, string, string, boolean]> = [
-  [/(does not look like a netscape|failed to load cookies|invalid cookies? file)/i, 'cookies', 'The site’s YouTube cookies file is invalid. The site owner must export it again.', false],
-  [/(cookies are no longer valid|have likely been rotated)/i, 'cookies', 'The site’s YouTube cookies expired. The site owner must export new ones.', false],
-  [/confirm you.re not a bot/i, 'bot', 'YouTube is blocking this server (bot check).', true],
+  [/(does not look like a netscape|failed to load cookies|invalid cookies? file)/i, 'cookies', 'YouTube cookies file is invalid.', false],
+  [/(cookies are no longer valid|have likely been rotated)/i, 'cookies', 'YouTube cookies expired.', false],
+  [/confirm you.re not a bot/i, 'bot', 'YouTube bot check blocked this.', true],
   [/(page needs to be reloaded|please reload|needs to be reloaded)/i, 'reload', 'YouTube blocked the request. Try again.', true],
   [/(content isn.t available|not available on this app|try again later)/i, 'reload', 'YouTube blocked the request. Try again.', true],
   [/(http error 403|403: forbidden)/i, 'forbidden', 'YouTube blocked the request. Try again.', true],
@@ -190,8 +229,8 @@ const RULES: Array<[RegExp, string, string, boolean]> = [
   [/(video unavailable|has been removed|no longer available|account.*terminated|this video is not available|video is unavailable)/i, 'removed', 'Video unavailable.', false],
   [/(not a valid url|unsupported url|invalid url)/i, 'invalid', 'Invalid YouTube link.', false],
   [/requested format is not available/i, 'format', 'Quality not available.', false],
-  [/(http error 429|too many requests)/i, 'ratelimit', 'Too many requests. Try later.', true],
-  [/(getaddrinfo|timed out|timeout|connection reset|connection aborted|network is unreachable|temporary failure|urlopen error|unable to download (webpage|api|video data)|remote end closed|incomplete read|ssl|eof occurred|no address associated)/i, 'network', 'Network error.', true],
+  [/(http error 429|too many requests)/i, 'ratelimit', 'Too many requests.', true],
+  [/(no progress|getaddrinfo|timed out|timeout|connection reset|connection aborted|network is unreachable|temporary failure|urlopen error|unable to download (webpage|api|video data)|remote end closed|incomplete read|ssl|eof occurred|no address associated)/i, 'network', 'Network error.', true],
 ];
 
 /** Codes where another YouTube player client (and a fresh extraction) is worth trying. */
@@ -203,16 +242,10 @@ export function explainError(full: string): YtError {
   const tail = stderr.trim().split(/\r?\n/).slice(-6).join(' | ').slice(-600);
   for (const [re, code, msg, retry] of RULES) {
     if (!re.test(stderr)) continue;
-    if (code === 'bot') {
-      // Say what the site owner needs to do, based on what this server actually has configured.
-      if (tools.cookiesProblem) return new YtError(`YouTube is blocking this server. ${tools.cookiesProblem}`, 'bot', true, tail);
-      if (!tools.cookies && !config.proxyUrl) return new YtError('YouTube is blocking this server (bot check) and no YouTube cookies are set. The site owner must add them.', 'bot', true, tail);
-      return new YtError('YouTube is blocking this server (bot check) even with the current cookies. The site owner must export fresh cookies or use a proxy.', 'bot', true, tail);
-    }
     return new YtError(msg, code, retry, tail);
   }
   const last = stderr.split(/\r?\n/).reverse().find((l) => /error/i.test(l)) ?? stderr.trim().split(/\r?\n/).pop() ?? '';
-  const clean = last.replace(/^ERROR:\s*/i, '').replace(/\[[^\]]+\]\s*[\w-]{6,}:\s*/, '').trim().slice(0, 160);
+  const clean = last.replace(/^ERROR:\s*/i, '').replace(/\[[^\]]+\]\s*[\w-]{6,}:\s*/, '').trim().slice(0, 48);
   return new YtError(clean ? `Download failed: ${clean}` : 'Download failed.', 'unknown', true, tail);
 
 }
@@ -423,6 +456,9 @@ function runInfo(url: string, client: string | null): Attempt {
  */
 
 function extractRaw(url: string, skip: Array<string | null> = []): Promise<{ raw: RawInfo; client: string | null; warnings: string }> {
+  return toolsIdle().then(() => extractRawNow(url, skip));
+}
+function extractRawNow(url: string, skip: Array<string | null> = []): Promise<{ raw: RawInfo; client: string | null; warnings: string }> {
   const first = skip.includes(ytClient) ? CLIENT_VARIANTS.find((v) => !skip.includes(v)) ?? ytClient : ytClient;
   const order = [first, ...CLIENT_VARIANTS.filter((v) => v !== first && !skip.includes(v))].slice(0, config.infoMaxAttempts);
   return new Promise((resolve, reject) => {
@@ -435,7 +471,7 @@ function extractRaw(url: string, skip: Array<string | null> = []): Promise<{ raw
       const client = order[next++];
       const at = runInfo(url, client);
       attempts.push(at); active++;
-      if (next < order.length) { if (timer) clearTimeout(timer); timer = setTimeout(() => { if (active < config.infoParallel) launch(); }, 5_000); }
+      if (next < order.length) { if (timer) clearTimeout(timer); timer = setTimeout(() => { if (active < config.infoParallel) launch(); }, 3_000); }
       void at.promise.then((r) => {
         active--;
         if (finished) return;
@@ -651,6 +687,7 @@ export async function getPlaylistInfo(p: { id: string; url: string }): Promise<P
   const hit = plCache.get(p.id);
   if (hit && Date.now() - hit.at < config.metaCacheMs) return hit.info;
   const run = () => exec(tools.ytdlp, [...commonArgs(), '-J', '--flat-playlist', '--playlist-end', String(PLAYLIST_MAX), '--no-warnings', '--', p.url], 120_000);
+  await toolsIdle();
   let r = await run();
   if (r.code !== 0) {
     let err = explainError(r.stderr);

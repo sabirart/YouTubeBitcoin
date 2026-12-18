@@ -10,7 +10,7 @@ import { config } from './config.js';
 import { log } from './log.js';
 import { DownloadManager, publicJob } from './downloads.js';
 import { HttpError, parseYouTubeUrl } from './validate.js';
-import { YtError, ensureTools, prepareCookies, getPlaylistInfo, getQuickInfo, getVideoInfo, tools, updateYtDlp } from './ytdlp.js';
+import { YtError, ensureTools, prepareCookies, getPlaylistInfo, getQuickInfo, getVideoInfo, tools, updateDue, updateYtDlp, warmUp } from './ytdlp.js';
 import { isAudio, type Format } from './types.js';
 
 const DESKTOP_QUEUE = '00000000-0000-4000-8000-00000000d5c0';
@@ -32,15 +32,10 @@ async function main() {
   if (Number(process.versions.node.split('.')[0]) < 20) {
     log('warn', 'Node.js 20 or newer is required for YouTube downloads (yt-dlp needs it). Please update Node.js.');
   }
-  if (config.autoUpdate && tools.managed) {
-    // Update on startup (only the managed standalone binary can self-update reliably).
-    await updateYtDlp().catch((e) => log('warn', 'yt-dlp update failed', { error: String(e) }));
-  }
-
   const dl = new DownloadManager();
   dl.init();
 
-  const app = Fastify({ logger: { level: 'info' }, bodyLimit: 100_000, trustProxy: config.trustProxy });
+  const app = Fastify({ logger: { level: 'warn' }, bodyLimit: 100_000, trustProxy: config.trustProxy });
 
   // The website (another origin) may talk to the desktop app on this computer. Chrome asks for this header on the
   // CORS preflight before it lets a public https page reach 127.0.0.1 ("Private Network Access").
@@ -291,7 +286,15 @@ async function main() {
   /* ---------- static web UI (production mode) ---------- */
   const hasWeb = fs.existsSync(config.webDist);
   if (hasWeb) {
-    await app.register(fastifyStatic, { root: config.webDist });
+    // The built files have a hash in their name, so they can be kept forever; index.html must always be checked again.
+    await app.register(fastifyStatic, {
+      root: config.webDist,
+      cacheControl: false,
+      etag: true,
+      setHeaders: (res, filePath) => {
+        res.setHeader('Cache-Control', filePath.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache');
+      },
+    });
     app.setNotFoundHandler((req, reply) => {
       if (req.url.startsWith('/api/')) return reply.status(404).send({ error: 'Not found.' });
       return reply.sendFile('index.html');
@@ -300,11 +303,15 @@ async function main() {
     app.get('/', async (_r, reply) => reply.type('text/plain').send('YouTubeBitcoin API is running. Open the web app at http://localhost:5173 (npm run dev) or run `npm start` to serve it here.'));
   }
 
-  /* ---------- periodic yt-dlp update ---------- */
-  if (config.autoUpdate) {
-    setInterval(() => {
-      if (dl.activeCount() === 0) updateYtDlp().catch((e) => log('warn', 'yt-dlp update failed', { error: String(e) }));
-    }, config.updateIntervalMs).unref();
+  /* ---------- yt-dlp updates: always in the background, never in the way of the app starting ---------- */
+  if (config.autoUpdate && tools.managed) {
+    const tryUpdate = (): void => {
+      // Wait for a quiet moment: replacing yt-dlp while downloads are being started would only make them fail.
+      if (dl.activeCount() > 0) { setTimeout(tryUpdate, 60_000).unref(); return; }
+      updateYtDlp().catch((e) => log('warn', 'yt-dlp update failed', { error: String(e) }));
+    };
+    if (updateDue()) setTimeout(tryUpdate, 20_000).unref(); // only when the last check is older than the interval (it survives restarts)
+    setInterval(tryUpdate, config.updateIntervalMs).unref();
   }
 
   /* ---------- graceful shutdown ---------- */
@@ -323,6 +330,7 @@ async function main() {
   await app.listen({ port: config.port, host: config.host });
   const url = `http://localhost:${config.port}`;
   log('info', `YouTubeBitcoin is running at ${url}`);
+  warmUp(); // the first real lookup should not pay for yt-dlp's cold start
 
   if (hasWeb && process.argv.includes('--open')) {
     const [cmd, args] =

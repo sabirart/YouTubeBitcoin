@@ -13,7 +13,8 @@ export default function Toasts() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 32 }}
             transition={{ duration: 0.25, ease: 'easeOut' }}
-            className="max-w-md rounded-xl border border-line/15 bg-elevated px-5 py-2.5 text-center text-sm text-ink"
+            title={t.message}
+            className="max-w-[min(92vw,30rem)] truncate whitespace-nowrap rounded-xl border border-line/15 bg-elevated px-4 py-2 text-center text-xs text-ink"
           >
             {t.message}
           </motion.div>

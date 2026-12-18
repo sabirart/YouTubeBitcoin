@@ -42,7 +42,7 @@ export default function Hero() {
 
   // Analyze automatically shortly after the link changes (typing, pasting or autofill).
   useEffect(() => {
-    const t = window.setTimeout(() => { void analyze(url); }, url.trim() ? 250 : 0);
+    const t = window.setTimeout(() => { void analyze(url); }, url.trim() ? 80 : 0);
     return () => window.clearTimeout(t);
   }, [url, analyze]);
 
@@ -145,10 +145,10 @@ function FormatNotice() {
 
   if (formats === 'error') {
     return (
-      <div role="alert" className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300">
-        <AlertCircle className="size-4 shrink-0" aria-hidden />
-        <span className="min-w-0 flex-1">Couldn’t load the available qualities. {formatsError}</span>
-        <Button size="sm" onClick={() => void retryFormats()}><RefreshCw className="size-3.5" aria-hidden /> Retry</Button>
+      <div role="alert" className="mt-3 flex items-center gap-2 whitespace-nowrap rounded-lg border border-red-500/30 bg-red-500/10 py-1 pl-2.5 pr-1 text-xs text-red-700 dark:text-red-300">
+        <AlertCircle className="size-3.5 shrink-0" aria-hidden />
+        <span className="min-w-0 flex-1 truncate" title={formatsError ?? undefined}>Couldn’t load qualities{formatsError ? ` · ${formatsError}` : ''}</span>
+        <Button size="sm" className="!h-6 shrink-0 !gap-1 !px-2 !text-xs" onClick={() => void retryFormats()}><RefreshCw className="size-3" aria-hidden /> Retry</Button>
       </div>
     );
   }
