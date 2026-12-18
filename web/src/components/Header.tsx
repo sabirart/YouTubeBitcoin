@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, ChevronDown, Download, Menu, Moon, Sun, X } from 'lucide-react';
+import { Check, ChevronDown, Download, Menu, Moon, Plus, Sun, X } from 'lucide-react';
 import { api, extensionUrl } from '../lib/api';
 import { cn } from '../lib/utils';
 import WindowControls from './WindowControls';
@@ -118,12 +118,9 @@ function MobileMenu() {
 }
 
 export default function Header() {
-  const { theme, toggleTheme, jobs, setPanel, queuedPing, page, setPage } = useStore();
-  const active = jobs.filter((j) => j.status !== 'completed' && j.status !== 'failed').length;
-  const done = jobs.filter((j) => j.status === 'completed').length;
-  const count = active > 0 ? `${done}/${jobs.length}` : String(jobs.length);
+  const { theme, toggleTheme, setAddOpen, page, setPage } = useStore();
   const go = (p: 'home' | 'about') => (e: React.MouseEvent) => { e.preventDefault(); setPage(p); };
-  // The public website no longer downloads anything itself: the queue lives in the desktop app.
+  // The public website no longer downloads anything itself: adding links and the queue live in the desktop app.
   const showDownloads = IS_DESKTOP || IS_LOCAL_PAGE;
   return (
     <>
@@ -142,16 +139,9 @@ export default function Header() {
         <IconButton label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} onClick={toggleTheme}>
           {theme === 'dark' ? <Sun className="size-[18px]" /> : <Moon className="size-[18px]" />}
         </IconButton>
-        {showDownloads && <Button type="button" onClick={() => setPanel(true)} aria-label={jobs.length ? `Open downloads (${count})` : 'Open downloads'} className="relative !border-transparent hover:!border-line/30">
-          <Download className="size-[18px]" aria-hidden />
-          <span className="hidden sm:inline">Downloads</span>
-          {jobs.length > 0 && (
-            <>
-              <span className="text-muted/50" aria-hidden>|</span>
-              <span className="tabular-nums">{count}</span>
-            </>
-          )}
-          {queuedPing > 0 && <span key={queuedPing} className="queue-ring" aria-hidden />}
+        {showDownloads && <Button type="button" variant="primary" onClick={() => setAddOpen(true)} aria-label="Add URL">
+          <Plus className="size-[18px]" aria-hidden />
+          <span>Add URL</span>
         </Button>}
         <MobileMenu />
       </div>

@@ -54,7 +54,7 @@ export const Skeleton = ({ className }: { className?: string }) => (
 export function Checkbox({ checked, onChange, label, className }: { checked: boolean; onChange: (v: boolean) => void; label: string; className?: string }) {
   return (
     <label className={cn('inline-flex cursor-pointer select-none items-center gap-2 text-sm text-muted hover:text-ink', className)}>
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="size-4 cursor-pointer rounded accent-accent" />
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="check size-4 cursor-pointer rounded" />
       <span>{label}</span>
     </label>
   );
@@ -89,7 +89,13 @@ export function Select({ label, className, children, loading, value, onChange, d
       if (root.current?.contains(t) || list.current?.contains(t)) return;
       setOpen(false);
     };
-    const close = (e: Event) => { if (e.type === 'resize' || !list.current?.contains(e.target as Node)) setOpen(false); };
+    // Closes on resize or when the page scrolls. A text field scrolling its own text is not that: clicking the dropdown blurs a long
+    // link in the link box, which resets that text's scroll position and would otherwise close the list the moment it opens.
+    const close = (e: Event) => {
+      const t = e.target;
+      if (e.type !== 'resize' && (list.current?.contains(t as Node) || t instanceof HTMLInputElement)) return;
+      setOpen(false);
+    };
     document.addEventListener('mousedown', onDown);
     window.addEventListener('resize', close);
     window.addEventListener('scroll', close, true);
@@ -136,7 +142,7 @@ export function Select({ label, className, children, loading, value, onChange, d
           ref={trigger} type="button" disabled={disabled} aria-busy={loading || undefined}
           aria-haspopup="listbox" aria-expanded={open} aria-labelledby={`${id}-label ${id}-value`}
           onClick={() => (open ? setOpen(false) : openList())} onKeyDown={onKeyDown}
-          className={cn('flex h-12 w-full min-w-0 cursor-pointer items-center rounded-lg border border-line/15 bg-surface pl-3 pr-10 text-left text-sm text-ink outline-none transition-colors hover:border-line/30 disabled:cursor-not-allowed disabled:opacity-50', loading && 'pr-16', className)}
+          className={cn('flex h-11 w-full min-w-0 cursor-pointer items-center rounded-lg border border-line/15 bg-surface pl-3 pr-10 text-left text-sm text-ink outline-none transition-colors hover:border-line/30 disabled:cursor-not-allowed disabled:opacity-50', loading && 'pr-16', className)}
         >
           <span id={`${id}-value`} className="truncate">{shown}</span>
         </button>

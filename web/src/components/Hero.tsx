@@ -9,7 +9,7 @@ import { Button, Checkbox, Select, Spinner } from './ui';
 const FORMATS: Format[] = ['mp4', 'mp4best', 'webm', 'mp3', 'm4a'];
 
 export default function Hero() {
-  const { url, setUrl, analyze, analyzing, reset, toast, prefs, setPrefs, remember, setRemember, result, formats } = useStore();
+  const { url, setUrl, analyze, analyzing, reset, toast, prefs, setPrefs, remember, setRemember, result, formats, addOpen, setAddOpen } = useStore();
   const inputRef = useRef<HTMLInputElement>(null);
   // Only formats this video really has; a saved choice it does not have falls back to one it has.
   const video = result?.type === 'video' ? result : null;
@@ -47,18 +47,29 @@ export default function Hero() {
   }, [url, analyze]);
 
   // Ctrl+V anywhere on the page (even when another field, dropdown or nothing is focused) pastes the link into the link box.
+  // On the Home page the Add URL overlay is closed, so it opens first; elsewhere (About page, another window on top) nothing happens.
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       if (e.target === inputRef.current) return; // already in the link box: normal paste
+      const st = useStore.getState();
+      if (!st.addOpen && (st.page !== 'home' || st.appPrompt)) return;
       const text = e.clipboardData?.getData('text')?.trim();
       if (!text) return;
       e.preventDefault();
       setUrl(text);
+      if (!st.addOpen) setAddOpen(true);
       inputRef.current?.focus();
     };
     document.addEventListener('paste', onPaste);
     return () => document.removeEventListener('paste', onPaste);
-  }, [setUrl]);
+  }, [setUrl, setAddOpen]);
+
+  // The link box takes focus each time the overlay opens (it replaces the old autofocus on the Home page).
+  useEffect(() => {
+    if (!addOpen) return;
+    const t = window.setTimeout(() => inputRef.current?.focus(), 30);
+    return () => window.clearTimeout(t);
+  }, [addOpen]);
 
   const pasteFromClipboard = async () => {
     try {
@@ -72,25 +83,25 @@ export default function Hero() {
   };
 
   return (
-    <section aria-labelledby="hero-title" className="w-full text-left lg:max-w-xl">
-      <h1 id="hero-title" className="text-4xl font-bold leading-[1.1] sm:text-5xl xl:text-6xl">
+    <section aria-labelledby="hero-title" className="w-full text-left">
+      <h2 id="hero-title" className="text-3xl font-bold leading-[1.1] sm:text-4xl">
         Download <span className="block">YouTube Videos</span>
-      </h1>
-      <p className="mt-4 text-base text-muted sm:text-lg">Paste a link, choose a format and download.</p>
+      </h2>
+      <p className="mt-3 text-sm text-muted sm:text-base">Paste a link, choose a format and download.</p>
 
-      <div className="relative mt-8 sm:mt-10">
+      <div className="relative mt-6 sm:mt-7">
         <div className="relative flex items-center">
-          <Link2 className="pointer-events-none absolute left-4 size-5 text-muted" aria-hidden />
+          <Link2 className="pointer-events-none absolute left-3.5 size-[18px] text-muted" aria-hidden />
           <input
             ref={inputRef}
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            inputMode="url" autoComplete="off" spellCheck={false} autoFocus
+            inputMode="url" autoComplete="off" spellCheck={false}
             placeholder="Paste a YouTube link here"
             aria-label="YouTube link"
-            className="h-14 w-full rounded-lg text-base border border-line/15 bg-surface pl-12 pr-24 text-left outline-none transition-colors placeholder:text-muted/70 focus:border-line/30"
+            className="h-11 w-full rounded-lg text-base border border-line/15 bg-surface pl-11 pr-24 text-left outline-none transition-colors placeholder:text-muted/70 focus:border-line/30"
           />
-          <div className="absolute right-2 flex items-center gap-1">
+          <div className="absolute right-1.5 flex items-center gap-1">
             {analyzing && <Spinner className="mr-1 text-muted" />}
             {url ? (
               <button type="button" onClick={() => { reset(); inputRef.current?.focus(); }} aria-label="Clear link"
@@ -107,7 +118,7 @@ export default function Hero() {
         </div>
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4">
+      <div className="mt-4 grid grid-cols-2 gap-3">
         <Select label="Format" value={format} loading={video?.detailed === false && formats === 'loading'} onChange={(e) => setPrefs({ format: e.target.value as Format })}>
           {formatOptions.map((f) => <option key={f} value={f}>{FORMAT_LABELS[f]}</option>)}
         </Select>
@@ -129,7 +140,7 @@ export default function Hero() {
         )}
       </div>
       <FormatNotice />
-      <div className="mt-5 flex justify-start">
+      <div className="mt-4 flex justify-start">
         <Checkbox checked={remember} onChange={setRemember} label="Use these settings for every download" />
       </div>
     </section>

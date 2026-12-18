@@ -8,9 +8,9 @@
   color-scheme: light;
 }
 .dark {
-  --line-k: 1;
-  --bg: 9 9 11; --surface: 24 24 27; --elevated: 39 39 42; --line: 255 255 255;
-  --text: 244 244 245; --muted: 161 161 170; --accent: 255 0 0; --accent-fg: 255 110 110;
+  --line-k: .85;
+  --bg: 9 9 11; --surface: 18 18 20; --elevated: 30 30 33; --line: 255 255 255;
+  --text: 244 244 245; --muted: 150 150 158; --accent: 255 0 0; --accent-fg: 255 110 110;
   color-scheme: dark;
 }
 
@@ -47,6 +47,12 @@ p { text-wrap: pretty; }
 @keyframes cf-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: cf-spin 1.6s linear infinite !important; } }
 
+/* Checkbox: drawn by us so it follows the theme (the browser's own dark checkbox is a pale gray square). */
+.check { appearance: none; -webkit-appearance: none; flex: none; display: inline-grid; place-content: center; border: 1.5px solid rgb(var(--line) / .3); background: rgb(var(--surface)); transition: background-color .15s, border-color .15s; }
+.check:hover { border-color: rgb(var(--line) / .5); }
+.check:checked { background: rgb(var(--accent)); border-color: rgb(var(--accent)); }
+.check:checked::after { content: ''; width: .3rem; height: .55rem; margin-top: -.08rem; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+
 *:focus, *:focus-visible { outline: none !important; box-shadow: none !important; }
 .scroll-thin { overscroll-behavior: contain; }
 .scroll-thin::-webkit-scrollbar { width: 6px; }
@@ -62,29 +68,10 @@ p { text-wrap: pretty; }
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
 
-/* ---------- idle placeholder animation (pure CSS) ---------- */
-.idle-media { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12%; padding-top: 0; container-type: inline-size; background: rgb(var(--elevated)); }
-.idle-play { width: 23%; aspect-ratio: 150 / 106; border-radius: 22%; background: #ff0000; display: grid; place-items: center; }
-.idle-play span { margin-left: 8%; width: 0; height: 0; border-style: solid; border-width: 0.9em 0 0.9em 1.5em; border-color: transparent transparent transparent #fff; font-size: clamp(0.7rem, 4.6cqw, 1.6rem); }
-.idle-track { margin-top: 6%; width: 62.5%; height: 10px; border-radius: 999px; background: rgb(var(--elevated)); overflow: hidden; }
-.idle-fill { height: 100%; width: 0; border-radius: 999px; background: #ff0000; animation: idle-fill 5s ease-in-out infinite; }
-@keyframes idle-fill { 0% { width: 0; } 85%, 100% { width: 100%; } }
-@media (prefers-reduced-motion: reduce) { .idle-fill { animation: none; } .idle-fill { width: 60%; } }
-
-/* One-off ring on the Downloads button: a red line circles the border once, slowly, then the normal border returns. */
-@property --ring-angle { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
-.queue-ring {
-  position: absolute; inset: -1px; border-radius: inherit; padding: 1.5px; pointer-events: none; opacity: 0;
-  background: conic-gradient(from var(--ring-angle), transparent 0 55%, rgb(var(--accent)) 92%, transparent 100%);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor; mask-composite: exclude;
-  animation: queue-ring 2.6s cubic-bezier(.4, 0, .3, 1) forwards;
-}
-@keyframes queue-ring {
-  0% { opacity: 0; --ring-angle: 0deg; }
-  15%, 80% { opacity: 1; }
-  100% { opacity: 0; --ring-angle: 360deg; }
-}
+/* ---------- idle placeholder: two thin rings that breathe very slowly ---------- */
+.idle-ring { animation: idle-breathe 5.5s ease-in-out infinite; }
+.idle-ring-2 { animation-delay: -1.4s; }
+@keyframes idle-breathe { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.06); opacity: .45; } }
 
 /* ---------- landing page (public website) ---------- */
 .landing-glow {

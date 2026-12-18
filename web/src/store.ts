@@ -112,8 +112,9 @@ interface State {
 
   page: 'home' | 'about';
   setPage: (page: 'home' | 'about') => void;
-  panelOpen: boolean;
-  setPanel: (open: boolean) => void;
+  /** The "Add URL" overlay (link box, formats, preview, Download) is open. */
+  addOpen: boolean;
+  setAddOpen: (open: boolean) => void;
   jobs: Job[];
   applySnapshot: (jobs: Job[]) => void;
   upsertJob: (j: Job) => void;
@@ -287,8 +288,8 @@ export const useStore = create<State>((set, get) => {
       window.scrollTo({ top: 0 });
       set({ page });
     },
-    panelOpen: false,
-    setPanel: (panelOpen) => set({ panelOpen }),
+    addOpen: false,
+    setAddOpen: (addOpen) => set({ addOpen }),
     jobs: [],
     applySnapshot: (jobs) => {
       jobs.forEach((j) => { if (j.status === 'completed' && !pending.has(j.id)) saved.add(j.id); }); // don't re-save old files on reload
