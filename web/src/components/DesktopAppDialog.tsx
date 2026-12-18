@@ -44,22 +44,22 @@ export default function DesktopAppDialog() {
   return (
     <AnimatePresence>
       {appPrompt && (
-        <motion.div className="fixed inset-0 z-[60] grid place-items-center bg-black/50 p-4"
+        <motion.div className="fixed inset-0 z-[60] grid place-items-center bg-black/50 p-3 sm:p-6"
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}
           onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
           <motion.div role="dialog" aria-modal="true" aria-labelledby="app-title"
             initial={{ opacity: 0, y: 10, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 10, scale: 0.98 }}
             transition={{ duration: 0.18, ease: 'easeOut' }}
-            className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-line/15 bg-surface p-6 shadow-xl">
+            className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-line/15 bg-surface shadow-xl">
+            <div className="scroll-thin min-h-0 overflow-y-auto overscroll-contain p-5 sm:p-7">
             <div className="flex items-start justify-between gap-4">
-              <span className="grid size-11 flex-none place-items-center rounded-xl bg-elevated text-ink"><MonitorDown className="size-5" aria-hidden /></span>
-              <IconButton label="Close" onClick={close}><X className="size-5" /></IconButton>
+              <h2 id="app-title" className="text-xl font-semibold leading-8 sm:text-2xl">{open ? 'Open the desktop app' : 'Download with the desktop app'}</h2>
+              <IconButton label="Close" onClick={close} className="-mr-1.5 flex-none"><X className="size-5" /></IconButton>
             </div>
 
             {open ? (
               <>
-                <h2 id="app-title" className="mt-4 text-xl font-semibold">Open the desktop app</h2>
-                <p className="mt-2 text-sm text-muted">
+                <p className="mt-3 text-sm text-muted sm:text-[0.95rem]">
                   YouTubeBitcoin is installed on this computer but is not running. Open it from your Desktop or Start menu,
                   and keep it open.
                 </p>
@@ -67,13 +67,12 @@ export default function DesktopAppDialog() {
               </>
             ) : (
               <>
-                <h2 id="app-title" className="mt-4 text-xl font-semibold">Download with the desktop app</h2>
-                <p className="mt-2 text-sm text-muted">
+                <p className="mt-3 text-sm text-muted sm:text-[0.95rem]">
                   YouTube often blocks websites like this one. The free desktop app downloads straight from your own
                   internet connection, so your downloads work reliably.
                 </p>
 
-                <ol className="mt-5 space-y-4">
+                <ol className="mt-5 space-y-4 sm:mt-6">
                   {STEPS.map((s, i) => (
                     <li key={s.title} className="flex gap-3">
                       <span className="grid size-6 flex-none place-items-center rounded-full bg-elevated text-xs font-semibold text-ink">{i + 1}</span>
@@ -113,6 +112,7 @@ export default function DesktopAppDialog() {
                 )}
               </>
             )}
+            </div>
           </motion.div>
         </motion.div>
       )}
