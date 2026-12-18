@@ -20,7 +20,6 @@ const BAR = {
   dark: { color: '#09090b', symbolColor: '#f4f4f5' },
   light: { color: '#f4f4f5', symbolColor: '#09090b' },
 };
-const BAR_HEIGHT = 48; // height of the window buttons (minimise / maximise / close)
 
 let win = null;
 let server = null;
@@ -123,23 +122,32 @@ async function startServer() {
   return port;
 }
 
+const fromWindow = (event) => !!win && event.sender === win.webContents;
 ipcMain.on('app-theme', (event, theme) => {
-  if (!win || event.sender !== win.webContents) return;
-  const bar = theme === 'light' ? BAR.light : BAR.dark;
-  try { win.setBackgroundColor(bar.color); win.setTitleBarOverlay({ ...bar, height: BAR_HEIGHT }); } catch { /* not supported: keep the colours */ }
+  if (!fromWindow(event)) return;
+  try { win.setBackgroundColor((theme === 'light' ? BAR.light : BAR.dark).color); } catch { /* keep the colour */ }
 });
+// The window has no native title bar: the page draws its own minimise / maximise / close buttons and asks for them here.
+ipcMain.on('win-cmd', (event, cmd) => {
+  if (!fromWindow(event)) return;
+  if (cmd === 'minimize') win.minimize();
+  else if (cmd === 'toggle-maximize') (win.isMaximized() ? win.unmaximize() : win.maximize());
+  else if (cmd === 'close') win.close();
+});
+ipcMain.handle('win-is-max', (event) => fromWindow(event) && win.isMaximized());
 
 function createWindow() {
   win = new BrowserWindow({
     width: 1200, height: 820, minWidth: 380, minHeight: 560,
     backgroundColor: BAR.dark.color, title: 'YouTubeBitcoin', show: false,
-    // The window controls are drawn in the page's colours instead of Windows' white title bar.
-    titleBarStyle: 'hidden',
-    titleBarOverlay: { ...BAR.dark, height: BAR_HEIGHT },
+    // No white Windows title bar: the page draws its own slim, theme-coloured window buttons.
+    frame: false,
     icon: path.join(__dirname, 'build', 'icon.png'),
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(__dirname, 'preload.js') },
   });
   win.webContents.setUserAgent(win.webContents.getUserAgent() + ' ' + UA_TAG);
+  win.on('maximize', () => win.webContents.send('win-max', true));
+  win.on('unmaximize', () => win.webContents.send('win-max', false));
   // Always open maximised, fitted to the screen.
   win.once('ready-to-show', () => { win.maximize(); win.show(); });
   win.loadURL(SPLASH);

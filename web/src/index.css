@@ -104,12 +104,3 @@ p { text-wrap: pretty; }
 /* ---------- desktop app: the header doubles as the window's draggable top bar ---------- */
 .app-drag { -webkit-app-region: drag; }
 .app-drag a, .app-drag button, .app-drag nav, .app-drag [role="menu"] { -webkit-app-region: no-drag; }
-/* Keep the header's buttons clear of the window's own minimise / maximise / close buttons. Electron reports where those
-   buttons are (titlebar-area-*), so the gap is exact on any screen scaling; the 138px floor is the usual Windows width. */
-header.app-header-pad {
-  --m: max(0px, calc((100vw - 36rem) / 2));
-  --ctl: max(138px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
-  padding-right: max(1rem, calc(var(--ctl) + 20px - var(--m)));
-}
-@media (min-width: 640px) { header.app-header-pad { padding-right: max(1.5rem, calc(var(--ctl) + 20px - var(--m))); } }
-@media (min-width: 1024px) { header.app-header-pad { --m: max(0px, calc((100vw - 96rem) / 2)); padding-right: max(44px, calc(var(--ctl) + 20px - var(--m))); } }

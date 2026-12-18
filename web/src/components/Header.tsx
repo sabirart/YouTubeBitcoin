@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Check, ChevronDown, Download, Menu, Moon, Sun, X } from 'lucide-react';
 import { api, extensionUrl } from '../lib/api';
 import { cn } from '../lib/utils';
+import WindowControls from './WindowControls';
 import { IS_DESKTOP, IS_LOCAL_PAGE, clickLink, useStore } from '../store';
 import { Button, IconButton } from './ui';
 import Brand from './Brand';
@@ -123,7 +124,7 @@ export default function Header() {
     <>
     {/* Desktop app: the whole top strip (edge to edge) can drag the window. */}
     {IS_DESKTOP && <div className="app-drag fixed inset-x-0 top-0 z-0 h-[4.5rem]" aria-hidden />}
-    <header className={cn(IS_DESKTOP && 'app-drag app-header-pad relative z-10', "mx-auto flex h-[4.5rem] w-full max-w-xl lg:max-w-screen-2xl items-center gap-x-2 px-4 sm:px-6 lg:px-[44px]")}>
+    <header className={cn('flex h-[4.5rem] w-full items-center gap-x-1 sm:gap-x-2', IS_DESKTOP ? 'app-drag relative z-10 pl-3 pr-1 sm:pl-6 sm:pr-2' : 'mx-auto max-w-xl px-4 sm:px-6 lg:max-w-screen-2xl lg:px-[44px]')}>
       <a href="/" onClick={go('home')} aria-label="YouTubeBitcoin home" className="text-xl font-bold tracking-tight sm:text-2xl">
         <Brand />
       </a>
@@ -136,7 +137,7 @@ export default function Header() {
         <IconButton label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} onClick={toggleTheme}>
           {theme === 'dark' ? <Sun className="size-[18px]" /> : <Moon className="size-[18px]" />}
         </IconButton>
-        {showDownloads && <Button type="button" onClick={() => setPanel(true)} aria-label={jobs.length ? `Open downloads (${count})` : 'Open downloads'} className="relative !border-transparent hover:!border-transparent hover:bg-elevated">
+        {showDownloads && <Button type="button" onClick={() => setPanel(true)} aria-label={jobs.length ? `Open downloads (${count})` : 'Open downloads'} className="relative !border-transparent hover:!border-line/30">
           <Download className="size-[18px]" aria-hidden />
           <span className="hidden sm:inline">Downloads</span>
           {jobs.length > 0 && (
@@ -149,6 +150,7 @@ export default function Header() {
         </Button>}
         <MobileMenu />
       </div>
+      {IS_DESKTOP && <WindowControls />}
     </header>
     </>
   );

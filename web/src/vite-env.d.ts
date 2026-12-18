@@ -2,4 +2,14 @@
 interface ImportMetaEnv { readonly VITE_DMCA_EMAIL?: string }
 interface ImportMeta { readonly env: ImportMetaEnv }
 
-interface Window { desktopApp?: { setTheme: (theme: 'dark' | 'light') => void } }
+
+interface Window {
+  desktopApp?: {
+    setTheme: (theme: 'dark' | 'light') => void;
+    minimize: () => void;
+    toggleMaximize: () => void;
+    close: () => void;
+    isMaximized: () => Promise<boolean>;
+    onMaximizeChange: (callback: (maximized: boolean) => void) => () => void;
+  };
+}
