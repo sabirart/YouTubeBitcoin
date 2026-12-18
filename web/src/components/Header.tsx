@@ -136,7 +136,7 @@ export default function Header() {
         <IconButton label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} onClick={toggleTheme}>
           {theme === 'dark' ? <Sun className="size-[18px]" /> : <Moon className="size-[18px]" />}
         </IconButton>
-        {showDownloads && <Button type="button" onClick={() => setPanel(true)} aria-label={jobs.length ? `Open downloads (${count})` : 'Open downloads'} className="relative">
+        {showDownloads && <Button type="button" onClick={() => setPanel(true)} aria-label={jobs.length ? `Open downloads (${count})` : 'Open downloads'} className="relative !border-transparent hover:!border-transparent hover:bg-elevated">
           <Download className="size-[18px]" aria-hidden />
           <span className="hidden sm:inline">Downloads</span>
           {jobs.length > 0 && (

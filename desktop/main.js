@@ -20,7 +20,7 @@ const BAR = {
   dark: { color: '#09090b', symbolColor: '#f4f4f5' },
   light: { color: '#f4f4f5', symbolColor: '#09090b' },
 };
-const BAR_HEIGHT = 72; // same height as the page's header
+const BAR_HEIGHT = 48; // height of the window buttons (minimise / maximise / close)
 
 let win = null;
 let server = null;
