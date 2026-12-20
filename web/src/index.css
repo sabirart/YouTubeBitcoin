@@ -34,6 +34,9 @@
 }
 
 html, body, #root { min-height: 100%; }
+/* The page never scrolls sideways, whatever is inside it. */
+html { overflow-x: hidden; }
+body { overflow-x: clip; }
 body {
   background: rgb(var(--bg));
   color: rgb(var(--text));

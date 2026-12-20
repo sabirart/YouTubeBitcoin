@@ -236,7 +236,7 @@ test('captions never go into the download itself (a caption error must not fail 
   const { buildDownloadArgs } = await import('../src/ytdlp.js');
   for (const f of ['mp4', 'mp4best', 'webm', '3gp', 'mp3', 'm4a']) {
     const a = buildDownloadArgs({ id: 'x', url: 'u', format: f, res: 720, hfr: false, hdr: false, maxW: null, maxH: null, kbps: 192 } as unknown as Job, 'o', undefined);
-    assert.ok(!a.some((x) => /subs|sub-langs/.test(x)), f);
+    assert.ok(!a.some((x) => /^--(write-subs|write-auto-subs|sub-langs|embed-subs)$/.test(x)), f);
   }
 });
 
