@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
+const { RotatingLog } = require('./logger');
 
 const UA_TAG = 'YouTubeBitcoinDesktop/' + app.getVersion();
 const SPLASH = 'data:text/html;charset=utf-8,' + encodeURIComponent(
@@ -24,9 +25,26 @@ const BAR = {
 let win = null;
 let server = null;
 let quitting = false;
+let enginePort = 0, windowShown = false, warmSent = false;
+
+/** Once the window is on screen AND the engine answers, tell the engine to start yt-dlp once in the background (its first lookup is then quick). */
+function warmEngine() {
+  if (warmSent || !windowShown || !enginePort) return;
+  warmSent = true;
+  try {
+    const req = http.request({ host: '127.0.0.1', port: enginePort, path: '/api/warm', method: 'POST', timeout: 3000 }, (res) => res.resume());
+    req.on('error', () => { /* optional */ }); req.on('timeout', () => req.destroy());
+    req.end();
+  } catch { /* optional */ }
+}
 
 const resourcesDir = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..');
-const serverDir = app.isPackaged ? path.join(resourcesDir, 'server') : path.join(resourcesDir, 'server');
+const serverDir = path.join(resourcesDir, 'server');
+// Installed app: the whole server is ONE bundled file (server/index.mjs) and ffmpeg.exe sits in bin\. From source: the compiled server.
+const serverEntry = app.isPackaged ? path.join(serverDir, 'index.mjs') : path.join(serverDir, 'dist', 'index.js');
+const DIR_BUILD = 'yt-dlp-dir'; // the official folder build of yt-dlp (starts at once; the single yt-dlp.exe unpacks itself on every start)
+// The download engine needs very little memory of its own (yt-dlp and ffmpeg run as separate programs).
+const ENGINE_HEAP_MB = 128;
 // Installed app: the download engine runs on the Electron runtime that is already part of the app
 // (ELECTRON_RUN_AS_NODE), so the user never needs Node.js or anything else installed. Developers use their own node.
 const nodeExe = app.isPackaged ? process.execPath : (process.env.NODE_BINARY || 'node');
@@ -64,29 +82,38 @@ async function waitForServer(port, ms) {
   return false;
 }
 
-/** Put the yt-dlp that ships inside the installer into the user's profile, so the first start works without internet. */
-function seedBundledTools(userData) {
+/**
+ * Put the yt-dlp folder build that ships inside the installer into the user's profile, so the first start works without
+ * internet and is fast. An older copy-only install (single yt-dlp.exe) gets the folder build too; it then keeps itself
+ * up to date (the engine checks the published checksum of every download).
+ */
+async function seedBundledTools(userData) {
   try {
-    const bundled = path.join(resourcesDir, 'bin', 'yt-dlp.exe');
-    const target = path.join(userData, 'bin', 'yt-dlp.exe');
-    if (fs.existsSync(bundled) && !fs.existsSync(target)) {
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.copyFileSync(bundled, target);
-    }
+    const bundled = path.join(resourcesDir, 'bin', DIR_BUILD);
+    const binDir = path.join(userData, 'bin');
+    const target = path.join(binDir, DIR_BUILD);
+    if (!fs.existsSync(path.join(bundled, 'yt-dlp.exe')) || fs.existsSync(path.join(target, 'yt-dlp.exe'))) return;
+    await fs.promises.mkdir(binDir, { recursive: true });
+    const staging = target + '.seed';
+    await fs.promises.rm(staging, { recursive: true, force: true });
+    await fs.promises.cp(bundled, staging, { recursive: true });
+    await fs.promises.rename(staging, target);
+    // The old single-file copy is no longer needed.
+    await fs.promises.rm(path.join(binDir, 'yt-dlp.exe'), { force: true }).catch(() => undefined);
   } catch { /* the engine downloads it itself if this fails */ }
 }
 
 async function startServer() {
-  const entry = path.join(serverDir, 'dist', 'index.js');
+  const entry = serverEntry;
   if (!fs.existsSync(entry)) throw new Error('The app files are damaged. Please uninstall YouTubeBitcoin and install it again.');
   // Port 3001 first (the Chrome extension and the website look there).
   const port = await freePort();
   const userData = app.getPath('userData');
-  if (app.isPackaged) seedBundledTools(userData);
-  server = spawn(nodeExe, [entry], {
+  if (app.isPackaged) await seedBundledTools(userData);
+  server = spawn(nodeExe, [`--max-old-space-size=${ENGINE_HEAP_MB}`, entry], {
     cwd: serverDir,
     windowsHide: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'], // the 4th channel lets the engine ask this app to open Explorer
     env: {
       ...process.env,
       ...(app.isPackaged ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
@@ -95,6 +122,11 @@ async function startServer() {
       PORT: String(port),
       DATA_DIR: path.join(userData, 'data'),
       BIN_DIR: path.join(userData, 'bin'),
+      ...(app.isPackaged ? {
+        FFMPEG_PATH: path.join(resourcesDir, 'bin', 'ffmpeg.exe'),
+        ASSETS_DIR: path.join(serverDir, 'assets'),
+        WEB_DIST: path.join(resourcesDir, 'web', 'dist'),
+      } : {}),
       SAVE_DIR: app.getPath('downloads'),
       SAVE_TO_FOLDER: '1',
       DESKTOP_APP: '1',
@@ -105,9 +137,15 @@ async function startServer() {
   });
   const logFile = path.join(userData, 'server.log');
   try { fs.mkdirSync(userData, { recursive: true }); } catch { /* ignore */ }
-  const out = fs.createWriteStream(logFile, { flags: 'a' });
-  server.stdout.pipe(out); server.stderr.pipe(out);
+  // server.log is capped: at 2 MB it moves to server.log.1 (and .2); older text is deleted.
+  const out = new RotatingLog(logFile);
+  server.stdout.pipe(out, { end: false }); server.stderr.pipe(out, { end: false });
   // Without this handler a failed start (e.g. missing file) becomes an ugly "JavaScript error in the main process" box.
+  // "Show in folder": Windows only brings Explorer to the front when the request comes from the app the user is working in,
+  // so the engine asks us (not Explorer directly from the background, which opens it minimised).
+  server.on('message', (msg) => {
+    if (msg && msg.type === 'reveal' && typeof msg.file === 'string' && path.isAbsolute(msg.file) && fs.existsSync(msg.file)) shell.showItemInFolder(msg.file);
+  });
   server.on('error', (err) => {
     if (quitting) return;
     quitting = true;
@@ -143,17 +181,17 @@ function createWindow() {
     // No white Windows title bar: the page draws its own slim, theme-coloured window buttons.
     frame: false,
     icon: path.join(__dirname, 'build', 'icon.png'),
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(__dirname, 'preload.js') },
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, preload: path.join(__dirname, 'preload.js') },
   });
   win.webContents.setUserAgent(win.webContents.getUserAgent() + ' ' + UA_TAG);
   win.on('maximize', () => win.webContents.send('win-max', true));
   win.on('unmaximize', () => win.webContents.send('win-max', false));
   // Always open maximised, fitted to the screen.
-  win.once('ready-to-show', () => { win.maximize(); win.show(); });
+  win.once('ready-to-show', () => { win.maximize(); win.show(); windowShown = true; warmEngine(); });
   win.loadURL(SPLASH);
   // Links to other sites open in the normal browser, never inside the app window.
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
-  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('http://127.0.0.1:') && !url.startsWith('data:')) { e.preventDefault(); if (/^https?:/i.test(url)) shell.openExternal(url); } });
+  win.webContents.on('will-navigate', (e, legacyUrl) => { const url = e.url || legacyUrl; if (!url.startsWith('http://127.0.0.1:') && !url.startsWith('data:')) { e.preventDefault(); if (/^https?:/i.test(url)) shell.openExternal(url); } });
   win.on('closed', () => { win = null; });
 }
 
@@ -171,6 +209,7 @@ if (!app.requestSingleInstanceLock()) {
       const { port, ok } = await engine;
       if (!ok) throw new Error('The download engine did not start. See ' + path.join(app.getPath('userData'), 'server.log'));
       if (win) win.loadURL('http://127.0.0.1:' + port + '/');
+      enginePort = port; warmEngine();
       if (app.isPackaged) {
         try { require('electron-updater').autoUpdater.checkForUpdatesAndNotify(); } catch { /* updates are optional */ }
       }

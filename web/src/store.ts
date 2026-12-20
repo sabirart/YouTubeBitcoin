@@ -1,8 +1,8 @@
 import { create } from 'zustand';
 import { api, fileUrl, setApiBase } from './lib/api';
-import { findApp } from './lib/localApp';
+import { appBlockedByBrowser, findApp } from './lib/localApp';
 import { looksLikeYouTube } from './lib/utils';
-import { isAudio, isKey, parseKey, pickQuality, qualitiesFor, resolveFormat } from './lib/quality';
+import { isAudio, isKey, pickQuality, qualitiesFor, resolveFormat, wantFor } from './lib/quality';
 import type { Format, Job, Prefs, Result } from './types';
 
 export type Theme = 'dark' | 'light';
@@ -14,7 +14,7 @@ const writeLS = (k: string, v: string) => { try { localStorage.setItem(k, v); } 
 const delLS = (k: string) => { try { localStorage.removeItem(k); } catch { /* private mode */ } };
 
 const DEFAULT_PREFS: Prefs = { format: 'mp4', quality: '1080', kbps: 192 };
-const FORMATS = new Set<Format>(['mp4', 'mp4best', 'webm', 'mp3', 'm4a']);
+const FORMATS = new Set<Format>(['mp4', 'mp4best', 'webm', '3gp', 'mp3', 'm4a']);
 
 function loadPrefs(): { prefs: Prefs; remember: boolean } {
   if (readLS('YouTubeDownloader.remember') !== '1') return { prefs: DEFAULT_PREFS, remember: false };
@@ -23,7 +23,7 @@ function loadPrefs(): { prefs: Prefs; remember: boolean } {
     if (FORMATS.has(p.format)) {
       // Older versions saved a plain number ("height": 1080); it is the same label number as the quality key.
       const quality = isKey(p.quality) ? p.quality : Number.isFinite(p.height) && p.height >= 100 && p.height <= 4400 ? String(Math.round(p.height)) : DEFAULT_PREFS.quality;
-      const kbps = [128, 192, 320].includes(p.kbps) ? p.kbps : DEFAULT_PREFS.kbps;
+      const kbps = [128, 160, 192, 256, 320].includes(p.kbps) ? p.kbps : DEFAULT_PREFS.kbps;
       return { prefs: { format: p.format, quality, kbps }, remember: true };
     }
   } catch { /* fall through */ }
@@ -98,6 +98,7 @@ interface State {
   formats: 'idle' | 'loading' | 'ready' | 'error';
   formatsError: string | null;
   appBase: string; // desktop app's address while this page is using it, '' otherwise
+  appBlocked: boolean; // the browser's "local network access" permission for this site is set to Block
   appPrompt: 'install' | 'open' | null;
   setAppPrompt: (mode: 'install' | 'open' | null) => void;
   connectApp: () => Promise<boolean>;
@@ -106,8 +107,6 @@ interface State {
   analyze: (raw: string) => Promise<void>;
   reset: () => void;
   starting: boolean;
-  /** Counts successful adds to the queue; each change replays the ring on the Downloads button. */
-  queuedPing: number;
   start: () => Promise<void>;
 
   page: 'home' | 'about';
@@ -122,7 +121,8 @@ interface State {
   cancel: (id: string) => Promise<void>;
   pauseAll: () => Promise<void>;
   resumeAll: () => Promise<void>;
-  clearFinished: () => Promise<void>;
+  clearAll: () => Promise<void>;
+  convertMp3: (id: string) => Promise<void>;
   save: (id: string) => void;
   play: (id: string) => Promise<void>;
   reveal: (id: string) => Promise<void>;
@@ -163,12 +163,14 @@ export const useStore = create<State>((set, get) => {
     url: '', setUrl: (url) => set({ url }),
     analyzing: false, result: null, formats: 'idle', formatsError: null,
     appBase: '',
+    appBlocked: false,
     appPrompt: null,
     setAppPrompt: (mode) => set({ appPrompt: mode }),
     connectApp: async () => {
       // Only a public website can use a separately installed app; the app itself and a local server already are the app.
       if (IS_DESKTOP || IS_LOCAL_PAGE) return false;
       const found = await findApp();
+      if (get().appBlocked !== appBlockedByBrowser()) set({ appBlocked: appBlockedByBrowser() });
       if (found) {
         writeLS('YouTubeBitcoin.appInstalled', '1');
         if (get().appBase !== found) { setApiBase(found); set({ appBase: found, jobs: [] }); }
@@ -239,7 +241,6 @@ export const useStore = create<State>((set, get) => {
     reset: () => { analyzeSeq++; aborter?.abort(); set({ url: '', result: null, analyzing: false, formats: 'idle', formatsError: null }); },
 
     starting: false,
-    queuedPing: 0,
     start: async () => {
       const { result, prefs, formats } = get();
       if (!result || get().starting) return;
@@ -253,11 +254,11 @@ export const useStore = create<State>((set, get) => {
       } else if (result.type === 'video') {
         if (formats === 'error') return;
         // Still loading: send the chosen resolution; the server matches it exactly before downloading.
-        const q = formats === 'ready' ? pickQuality(qualitiesFor(result, format), parseKey(prefs.quality)) : parseKey(prefs.quality);
+        const q = formats === 'ready' ? pickQuality(qualitiesFor(result, format), wantFor(format, prefs.quality)) : wantFor(format, prefs.quality);
         if (!q) return;
         choice = { res: q.res, hfr: q.hfr, hdr: q.hdr };
       } else {
-        choice = { res: parseKey(prefs.quality).res }; // playlist: "up to" this resolution for every video
+        choice = { res: wantFor(format, prefs.quality).res }; // playlist: "up to" this resolution for every video
       }
 
       set({ starting: true });
@@ -266,7 +267,6 @@ export const useStore = create<State>((set, get) => {
         jobs.forEach((j) => { if (j.status !== 'completed') { pending.add(j.id); } });
         persistPending();
         jobs.forEach((j) => get().upsertJob(j));
-        if (jobs.length > duplicates) set((s) => ({ queuedPing: s.queuedPing + 1 }));
         if (duplicates > 0 && duplicates === jobs.length) {
           // Nothing new was queued: keep the card and say so.
           get().toast('info', jobs.length > 1 ? 'Those videos are already downloading.' : 'Already downloading.');
@@ -310,10 +310,15 @@ export const useStore = create<State>((set, get) => {
     },
     pauseAll: async () => { try { await api.pauseAll(); } catch (e) { get().toast('error', (e as Error).message); } },
     resumeAll: async () => { try { await api.resumeAll(); } catch (e) { get().toast('error', (e as Error).message); } },
-    clearFinished: async () => {
+    clearAll: async () => {
       const prev = get().jobs;
-      set({ jobs: prev.filter((j) => j.status !== 'completed' && j.status !== 'failed') });
-      try { await api.clearFinished(); } catch (e) { set({ jobs: prev }); get().toast('error', (e as Error).message); }
+      set({ jobs: [] });
+      try { await api.clearAll(); } catch (e) { set({ jobs: prev }); get().toast('error', (e as Error).message); }
+    },
+    convertMp3: async (id) => {
+      get().toast('info', 'Converting to MP3…');
+      try { const r = await api.convertMp3(id); get().toast('success', `Saved ${r.name}`); }
+      catch (e) { get().toast('error', (e as Error).message); }
     },
     save: (id) => { const j = get().jobs.find((x) => x.id === id); if (j) void saveToDisk(j, true); },
     play: async (id) => { try { await api.play(id); } catch (e) { get().toast('error', (e as Error).message); } },

@@ -1,14 +1,11 @@
 // Everything that talks to yt-dlp / ffmpeg: binary management, metadata, args, error mapping.
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
-import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
-import ffmpegStatic from 'ffmpeg-static';
+import { DIR_NAME, NIGHTLY_REPO, STABLE_REPO, installRelease, isNewerVersion, latestTag, pickAsset, type InstallResult } from './bin.js';
 import { config } from './config.js';
 import { log } from './log.js';
-import { isAudio, type Format, type Job, type PlaylistInfo, type Quality, type VideoInfo } from './types.js';
+import { gpSize, isAudio, type Format, type Job, type PlaylistInfo, type Quality, type VideoInfo } from './types.js';
 
 export class YtError extends Error {
   statusCode = 422;
@@ -20,6 +17,7 @@ export const tools = {
   version: '',
   ffmpeg: null as string | null,
   managed: false,
+  dirBuild: false,   // the official folder build (Windows): fast to start, updated by this app instead of by yt-dlp itself
   jsRuntime: false,
   cookiesProblem: '', // why COOKIES_FILE is not being used (shown to the site owner and in /api/health)
   cookies: '', // writable copy of the cookies file (yt-dlp rewrites it on exit; secret-file mounts are read-only)
@@ -37,6 +35,21 @@ export function killTree(p: ChildProcess): void {
   try { process.kill(-p.pid, 'SIGTERM'); } catch { try { p.kill('SIGTERM'); } catch { /* gone */ } }
 }
 
+/** yt-dlp processes running right now (an update of the folder build waits until there are none). */
+let liveYtDlp = 0;
+const idleWaiters: Array<() => void> = [];
+function trackYtDlp(p: ChildProcess): void {
+  liveYtDlp++;
+  let ended = false;
+  const end = () => { if (ended) return; ended = true; liveYtDlp--; if (liveYtDlp === 0) idleWaiters.splice(0).forEach((w) => w()); };
+  p.once('close', end); p.once('error', end);
+}
+/** Resolves when no yt-dlp process is running (or after `ms`). */
+function noYtDlpRunning(ms: number): Promise<void> {
+  if (liveYtDlp === 0) return Promise.resolve();
+  return new Promise((resolve) => { const t = setTimeout(done, ms); function done() { clearTimeout(t); resolve(); } idleWaiters.push(done); });
+}
+
 function exec(cmd: string, args: string[], timeoutMs = 30_000): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     let stdout = '', stderr = '', settled = false;
@@ -44,6 +57,7 @@ function exec(cmd: string, args: string[], timeoutMs = 30_000): Promise<{ code: 
     let p: ChildProcess;
     try {
       p = spawn(cmd, args, { windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+      if (cmd === tools.ytdlp) trackYtDlp(p);
     } catch (e) { stderr = String(e); resolve({ code: -1, stdout, stderr }); return; }
     const t = setTimeout(() => { killTree(p); stderr += '\ntimed out'; done(-2); }, timeoutMs);
     p.stdout?.setEncoding('utf8').on('data', (d: string) => { stdout += d; });
@@ -55,21 +69,6 @@ function exec(cmd: string, args: string[], timeoutMs = 30_000): Promise<{ code: 
 
 /* ------------------------------ binaries ------------------------------ */
 
-async function downloadBinary(dest: string): Promise<void> {
-  const asset =
-    process.platform === 'win32' ? 'yt-dlp.exe'
-    : process.platform === 'darwin' ? 'yt-dlp_macos'
-    : process.arch === 'arm64' ? 'yt-dlp_linux_aarch64' : 'yt-dlp_linux';
-  const url = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${asset}`;
-  log('info', 'yt-dlp not found, downloading it', { url });
-  const res = await fetch(url, { redirect: 'follow' });
-  if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-  const tmp = dest + '.download';
-  await pipeline(Readable.fromWeb(res.body as unknown as import('node:stream/web').ReadableStream<Uint8Array>), fs.createWriteStream(tmp));
-  await fsp.chmod(tmp, 0o755);
-  await fsp.rename(tmp, dest);
-}
-
 async function readVersion(cmd: string): Promise<string> {
   const r = await exec(cmd, ['--version'], 20_000);
   return r.code === 0 ? r.stdout.trim() : '';
@@ -78,25 +77,55 @@ async function readVersion(cmd: string): Promise<string> {
 /**
  * Version of our own managed yt-dlp binary. Starting yt-dlp.exe only to read its version takes seconds on Windows
  * (it unpacks itself and the virus scanner looks at it), so the answer is remembered next to the binary and reused
- * as long as the file has the same size and modification time.
+ * as long as the file has the same size and modification time. (The folder build also includes the modification time
+ * of its _internal folder, which is brand new whenever the folder is replaced.)
  */
 const versionCacheFile = () => path.join(config.binDir, 'yt-dlp.version.json');
+function signature(bin: string): string {
+  try {
+    const st = fs.statSync(bin);
+    let sig = `${st.size}:${Math.round(st.mtimeMs)}`;
+    const internal = path.join(path.dirname(bin), '_internal');
+    if (fs.existsSync(internal)) sig += `:${Math.round(fs.statSync(internal).mtimeMs)}`;
+    return sig;
+  } catch { return ''; }
+}
 async function readManagedVersion(bin: string): Promise<string> {
-  let sig = '';
-  try { const st = fs.statSync(bin); sig = `${st.size}:${Math.round(st.mtimeMs)}`; } catch { return ''; }
+  const sig = signature(bin);
+  if (!sig) return '';
   try {
     const c = JSON.parse(fs.readFileSync(versionCacheFile(), 'utf8')) as { sig?: string; version?: string };
     if (c.sig === sig && c.version) return c.version;
   } catch { /* no cache yet */ }
   const v = await readVersion(bin);
-  if (v) { try { fs.writeFileSync(versionCacheFile(), JSON.stringify({ sig, version: v })); } catch { /* read-only folder: just slower next time */ } }
+  if (v) writeVersionCache(bin, v);
   return v;
+}
+function writeVersionCache(bin: string, version: string): void {
+  const sig = signature(bin);
+  if (!sig) return;
+  try { fs.writeFileSync(versionCacheFile(), JSON.stringify({ sig, version })); } catch { /* read-only folder: just slower next time */ }
+}
+
+const asset = pickAsset();
+const dirExe = () => path.join(config.binDir, DIR_NAME, 'yt-dlp.exe');
+const singleExe = () => path.join(config.binDir, process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
+
+/** Downloads (checksum-verified) and installs yt-dlp into the bin folder; the version cache is filled from the check run. */
+async function installManaged(repo = STABLE_REPO, tag?: string): Promise<InstallResult> {
+  const r = await installRelease({
+    binDir: config.binDir, asset, repo, tag,
+    probe: readVersion,
+    onBeforeSwap: () => noYtDlpRunning(60_000), // Windows cannot replace files that a running yt-dlp uses
+  });
+  writeVersionCache(r.exe, r.version);
+  return r;
 }
 
 /** Locate (or download) yt-dlp and locate ffmpeg. Throws if yt-dlp cannot be provided. */
 export async function ensureTools(): Promise<void> {
   fs.mkdirSync(config.binDir, { recursive: true });
-  const local = path.join(config.binDir, process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
+  const folder = dirExe(), single = singleExe();
 
   // Order: YTDLP_PATH, our own managed copy (kept up to date automatically), a fresh download of it, and only
   // then whatever is on the PATH (an old system copy is the most common cause of "YouTube blocked the request").
@@ -105,15 +134,20 @@ export async function ensureTools(): Promise<void> {
     const v = await readVersion(explicit);
     if (v) { tools.ytdlp = explicit; tools.version = v; tools.managed = false; }
   }
-  if (!tools.version && fs.existsSync(local)) {
-    const v = await readManagedVersion(local);
-    if (v) { tools.ytdlp = local; tools.version = v; tools.managed = true; }
+  // The folder build (fast to start) is preferred; an older single-file copy still works and is replaced in the background.
+  if (!tools.version && asset.dir && fs.existsSync(folder)) {
+    const v = await readManagedVersion(folder);
+    if (v) { tools.ytdlp = folder; tools.version = v; tools.managed = true; tools.dirBuild = true; }
+  }
+  if (!tools.version && fs.existsSync(single)) {
+    const v = await readManagedVersion(single);
+    if (v) { tools.ytdlp = single; tools.version = v; tools.managed = true; }
   }
   if (!tools.version) {
     try {
-      await downloadBinary(local);
-      const v = await readManagedVersion(local);
-      if (v) { tools.ytdlp = local; tools.version = v; tools.managed = true; }
+      log('info', 'yt-dlp not found, downloading it', { file: asset.name });
+      const r = await installManaged();
+      tools.ytdlp = r.exe; tools.version = r.version; tools.managed = true; tools.dirBuild = asset.dir;
     } catch (e) {
       log('warn', 'could not download yt-dlp, trying the one on PATH', { error: (e as Error).message });
     }
@@ -131,13 +165,18 @@ export async function ensureTools(): Promise<void> {
   }
 
   if (process.env.FFMPEG_PATH) tools.ffmpeg = process.env.FFMPEG_PATH;
-  else if (typeof ffmpegStatic === 'string' && fs.existsSync(ffmpegStatic)) tools.ffmpeg = ffmpegStatic;
-  else tools.ffmpeg = (await exec('ffmpeg', ['-version'], 10_000)).code === 0 ? 'ffmpeg' : null;
+  else {
+    // ffmpeg-static is loaded only when no ffmpeg was handed to us (the installer bundles just ffmpeg.exe and passes FFMPEG_PATH).
+    let bundled: unknown = null;
+    try { bundled = (await import('ffmpeg-static')).default; } catch { /* not installed */ }
+    if (typeof bundled === 'string' && fs.existsSync(bundled)) tools.ffmpeg = bundled;
+    else tools.ffmpeg = (await exec('ffmpeg', ['-version'], 10_000)).code === 0 ? 'ffmpeg' : null;
+  }
   if (!tools.ffmpeg) log('warn', 'ffmpeg not found: merging and audio conversion will fail');
 
   // yt-dlp >= 2025.11.12 needs a JavaScript runtime for YouTube; we already have Node.
   tools.jsRuntime = tools.version >= '2025.11.12';
-  log('info', 'tools ready', { ytdlp: tools.ytdlp, version: tools.version, ffmpeg: tools.ffmpeg });
+  log('info', 'tools ready', { ytdlp: tools.ytdlp, version: tools.version, ffmpeg: tools.ffmpeg, folderBuild: tools.dirBuild });
 }
 
 /**
@@ -149,19 +188,42 @@ export function updateYtDlp(opts: { escalate?: boolean } = {}): Promise<void> {
   updating = (async () => {
     const before = tools.version;
     lastUpdate = Date.now();
-    let r = await exec(tools.ytdlp, ['--update-to', config.ytdlpChannel], 180_000);
-    let after = (await readVersion(tools.ytdlp)) || before;
-    if (opts.escalate && after === before && config.ytdlpChannel !== 'nightly') {
-      r = await exec(tools.ytdlp, ['--update-to', 'nightly'], 180_000);
-      after = (await readVersion(tools.ytdlp)) || before;
+    let code: number | null = 0;
+    if (tools.dirBuild || (asset.dir && tools.managed)) {
+      // The folder build cannot update itself: look for a newer release and install it (checksum-verified).
+      try {
+        let changed = await updateManagedBuild(config.ytdlpChannel === 'nightly' ? NIGHTLY_REPO : STABLE_REPO);
+        if (opts.escalate && !changed && config.ytdlpChannel !== 'nightly') changed = await updateManagedBuild(NIGHTLY_REPO);
+      } catch (e) { code = 1; log('warn', 'yt-dlp update failed', { error: (e as Error).message }); }
+    } else {
+      let r = await exec(tools.ytdlp, ['--update-to', config.ytdlpChannel], 180_000);
+      let after = (await readVersion(tools.ytdlp)) || before;
+      if (opts.escalate && after === before && config.ytdlpChannel !== 'nightly') {
+        r = await exec(tools.ytdlp, ['--update-to', 'nightly'], 180_000);
+        after = (await readVersion(tools.ytdlp)) || before;
+      }
+      code = r.code;
+      tools.version = after;
+      if (tools.managed) await readManagedVersion(tools.ytdlp); // refreshes the remembered version for the new binary
     }
-    tools.version = after;
     tools.jsRuntime = tools.version >= '2025.11.12';
     markUpdateChecked();
-    if (tools.managed) await readManagedVersion(tools.ytdlp); // refreshes the remembered version for the new binary
-    log('info', 'yt-dlp update check finished', { before, after: tools.version, code: r.code });
+    log('info', 'yt-dlp update check finished', { before, after: tools.version, code });
   })().finally(() => { updating = null; });
   return updating;
+}
+
+/** Installs the newest release of `repo` when it is newer than the running one. Returns true when something was installed. */
+async function updateManagedBuild(repo: string): Promise<boolean> {
+  const tag = await latestTag(repo);
+  // A legacy single-file yt-dlp.exe has no folder yet: switch to the folder build whatever the version is.
+  const migrating = !tools.dirBuild;
+  if (!migrating && !isNewerVersion(tag, tools.version)) return false;
+  const r = await installManaged(repo, tag);
+  tools.ytdlp = r.exe; tools.version = r.version; tools.managed = true; tools.dirBuild = true;
+  if (migrating) { try { fs.rmSync(singleExe(), { force: true }); fs.rmSync(path.join(config.binDir, 'yt-dlp.exe.download'), { force: true }); } catch { /* still in use: harmless */ } }
+  log('info', 'yt-dlp installed', { tag: r.tag, version: r.version, sha256: r.sha256, folderBuild: true });
+  return true;
 }
 
 /** While yt-dlp replaces its own file, nothing may start it: callers wait here first (almost always resolves at once). */
@@ -174,8 +236,13 @@ function markUpdateChecked(): void { try { fs.writeFileSync(updateStamp(), Strin
 export function updateDue(): boolean {
   try { return Date.now() - fs.statSync(updateStamp()).mtimeMs > config.updateIntervalMs; } catch { return true; }
 }
-/** Starts yt-dlp once in the background so the first real lookup does not pay for its cold start. */
-export function warmUp(): void { void exec(tools.ytdlp, ['--version'], 30_000); }
+/**
+ * Starts yt-dlp once in the background so the first real lookup does not pay for its cold start (the files are read
+ * into the system cache, the virus scanner has looked at them). Called by the server only when the app has something
+ * to show for it: the desktop window is visible (see /api/warm) or the machine has plenty of RAM.
+ */
+let warmed = false;
+export function warmUp(): void { if (warmed) return; warmed = true; void exec(tools.ytdlp, ['--version'], 30_000); }
 
 /**
  * YouTube player client that last worked. `null` = yt-dlp's own default, which its maintainers keep current.
@@ -187,7 +254,12 @@ const CLIENT_VARIANTS: Array<string | null> = [null, 'default,web_safari', 'tv',
 let lastUpdate = 0;
 
 /** Switch to the next player client (used after a "blocked" error) and forget cached extractions. */
+let lastRotate = 0;
 export function rotateClient(): void {
+  // Several downloads can fail with the same block at the same moment: only the first one moves on to the next client,
+  // otherwise two simultaneous failures would skip a client that was never tried.
+  if (Date.now() - lastRotate < 3000) return;
+  lastRotate = Date.now();
   const i = CLIENT_VARIANTS.indexOf(ytClient);
   ytClient = CLIENT_VARIANTS[(i + 1) % CLIENT_VARIANTS.length];
   rawCache.clear();
@@ -215,6 +287,7 @@ function commonArgs(client: string | null = ytClient): string[] {
 const errorLines = (stderr: string) => stderr.split(/\r?\n/).filter((l) => /^ERROR/i.test(l)).join('\n') || stderr;
 
 const RULES: Array<[RegExp, string, string, boolean]> = [
+  [/larger than max-filesize/i, 'toolarge', 'Too large for this server. The desktop app has no limit.', false],
   [/(does not look like a netscape|failed to load cookies|invalid cookies? file)/i, 'cookies', 'YouTube cookies file is invalid.', false],
   [/(cookies are no longer valid|have likely been rotated)/i, 'cookies', 'YouTube cookies expired.', false],
   [/confirm you.re not a bot/i, 'bot', 'YouTube bot check blocked this.', true],
@@ -383,7 +456,8 @@ export function buildVideoInfo(raw: RawInfo, id: string, warnings = ''): VideoIn
     detailed: true,
     limited: looksLimited(qualities, warnings),
     qualities,
-    audio: { m4a: sizeOf(bestM4a ?? bestAnyA, dur), available: audio.length > 0 },
+    // A video that only comes as one combined stream (a short, throttled format list) still has sound: MP3 / M4A are made from it.
+    audio: { m4a: sizeOf(bestM4a ?? bestAnyA, dur), available: audio.length > 0 || formats.some((f) => !!f.acodec && f.acodec !== 'none') },
     defaultKey: dq ? dq.key : null,
   };
 }
@@ -423,12 +497,15 @@ export function pickQuality(list: Quality[], want: { res: number | null; hfr: bo
 
 /* ------------------------------ fast lookups ------------------------------ */
 
-const rawCache = new Map<string, { at: number; raw: RawInfo }>();
+// Kept as the JSON text, not as an object: a parsed video description is several times bigger in memory than its text,
+// and the only use is to write it to disk for yt-dlp (--load-info-json).
+const rawCache = new Map<string, { at: number; raw: string }>();
+const RAW_CACHE_MAX = config.weakMachine || config.hosted ? 8 : 20;
 const quickCache = new Map<string, { at: number; info: VideoInfo }>();
 const RAW_TTL = 15 * 60_000; // extracted stream URLs stay valid for hours; 15 min is very safe
 
 /** Raw yt-dlp info for a video if we extracted it recently (lets downloads skip a second extraction). */
-export function getCachedRaw(id: string): unknown | null {
+export function getCachedRaw(id: string): string | null {
   const h = rawCache.get(id);
   return h && Date.now() - h.at < RAW_TTL ? h.raw : null;
 }
@@ -516,6 +593,10 @@ export function getVideoInfo(p: { id: string; url: string }, opts: { refresh?: b
       res = await extractRaw(p.url);
     }
     let info = buildVideoInfo(res.raw, p.id, res.warnings);
+    const maxSec = config.limits.maxDurationSec;
+    if (maxSec && info.duration && info.duration > maxSec) {
+      throw new YtError(`Videos longer than ${Math.round(maxSec / 60)} minutes are only available in the free desktop app.`, 'toolong', false);
+    }
     // A suspiciously short list usually means that client was throttled: try one different client and keep the better list.
     if (info.limited) {
       try {
@@ -532,8 +613,8 @@ export function getVideoInfo(p: { id: string; url: string }, opts: { refresh?: b
     if (info.limited) log('warn', 'short format list', { id: p.id, qualities: info.qualities.map((q) => q.label).join(',') });
     cache.set(p.id, { at: Date.now(), ttl: info.limited ? LIMITED_TTL : config.metaCacheMs, info });
     if (cache.size > 200) cache.delete(cache.keys().next().value as string);
-    rawCache.set(p.id, { at: Date.now(), raw: res.raw });
-    if (rawCache.size > 20) rawCache.delete(rawCache.keys().next().value as string);
+    rawCache.set(p.id, { at: Date.now(), raw: JSON.stringify(res.raw) });
+    if (rawCache.size > RAW_CACHE_MAX) rawCache.delete(rawCache.keys().next().value as string);
     return info;
   })().finally(() => inflight.delete(p.id));
   inflight.set(p.id, job);
@@ -610,16 +691,101 @@ export function buildFormatSelector(job: Pick<Job, 'format' | 'res' | 'hfr' | 'h
   return { f, s: `res:${cap},vcodec:${job.format === 'webm' ? 'vp9,acodec:opus' : 'h264,acodec:aac'}` };
 }
 
+/**
+ * The source video for a 3GP file: never more than the picture needs. The frame is 4:3 and a 16:9 video fits its width, so
+ * VGA (640x480) only needs a 360p source (640x360); 240p and 144p need their own height. A hard height limit is used (not only a
+ * sort), the smallest file among equal heights is preferred, and only if the video has nothing that small is its smallest stream taken.
+ */
+export function gpSource(res: number | null): { f: string; s: string } {
+  const g = gpSize(res);
+  const cap = g.res === 480 ? 360 : g.res;
+  return { f: `bv*[height<=?${cap}]+ba/b[height<=?${cap}]/wv*+ba/w`, s: `res:${cap},+size` };
+}
+
+/**
+ * Audio downloads take the audio-only stream. When a short or throttled lookup has none, the fallback is a small combined
+ * stream (360p or lower), never the best one: "ba*" / "b" would pick the 720p/1080p combined stream and download 40-50 MB
+ * of video for a 3 minute song that ends up as a 5 MB MP3.
+ */
+export const AUDIO_ONLY_MP3 = 'ba/ba*[height<=?360]/wa*';
+export const AUDIO_ONLY_M4A = 'ba[ext=m4a]/ba/ba*[height<=?360]/wa*';
+
+/* ------------------------------ captions (MP4 only, best effort) ------------------------------ */
+
+const SUB_FIRST = ['en', 'ur', 'hi', 'ar']; // wanted manual captions, in this order
+const SUB_MAX = 3;                          // a few tracks are enough; more requests only trigger YouTube's rate limit
+const ISO3: Record<string, string> = { en: 'eng', ur: 'urd', hi: 'hin', ar: 'ara', es: 'spa', fr: 'fre', de: 'ger', pt: 'por', ru: 'rus', tr: 'tur', id: 'ind', bn: 'ben', pa: 'pan', fa: 'per', zh: 'chi', ja: 'jpn', ko: 'kor', it: 'ita' };
+
+/**
+ * Which captions to attach: the video's own captions in English / Urdu / Hindi / Arabic when it has them; if it has none of
+ * those, its first caption, or else its auto-generated captions in the spoken language. Never more than SUB_MAX.
+ */
+export function pickCaptionLangs(raw: { subtitles?: Record<string, unknown>; automatic_captions?: Record<string, unknown> }): string[] {
+  const manual = Object.keys(raw.subtitles ?? {}).filter((l) => l !== 'live_chat');
+  const base = (l: string) => l.split(/[-_]/)[0].toLowerCase();
+  const out: string[] = [];
+  for (const want of SUB_FIRST) {
+    const hit = manual.find((l) => l.toLowerCase() === want) ?? manual.find((l) => base(l) === want);
+    if (hit && !out.includes(hit)) out.push(hit);
+  }
+  if (!out.length && manual.length) out.push(manual[0]);
+  if (!out.length) {
+    const auto = Object.keys(raw.automatic_captions ?? {}).find((l) => l.endsWith('-orig'));
+    if (auto) out.push(auto);
+  }
+  return out.slice(0, SUB_MAX);
+}
+
+/** Downloads the caption files only (no video). Never throws: whatever could be fetched is returned, an error or a rate limit gives []. */
+export async function fetchCaptions(dir: string, infoJson: string, langs: string[]): Promise<Array<{ lang: string; file: string }>> {
+  if (!langs.length) return [];
+  const ctl: { p: ChildProcess | null } = { p: null };
+  const run = new Promise<void>((resolve) => {
+    const p = spawnYtDlp([
+      ...commonArgs(), '--skip-download', '--no-playlist', '--ignore-errors', '--retries', '1', '--sleep-subtitles', '1',
+      '--write-subs', '--write-auto-subs', '--sub-langs', langs.join(','), '--sub-format', 'vtt/best',
+      '-o', `subtitle:${path.join(dir, 'cap.%(ext)s')}`, '--load-info-json', infoJson,
+    ]);
+    ctl.p = p;
+    p.stdout!.resume(); p.stderr!.resume();
+    p.on('error', () => resolve());
+    p.on('close', () => resolve());
+  });
+  const timeout = new Promise<void>((resolve) => setTimeout(() => { if (ctl.p) killTree(ctl.p); resolve(); }, 30_000).unref());
+  await Promise.race([run, timeout]);
+  const found: Array<{ lang: string; file: string }> = [];
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      const m = /^cap\.(.+)\.vtt$/.exec(name);
+      if (m) found.push({ lang: m[1], file: path.join(dir, name) });
+    }
+  } catch { /* nothing */ }
+  return found.sort((a, b) => langs.indexOf(a.lang) - langs.indexOf(b.lang)).slice(0, SUB_MAX);
+}
+
+/** ffmpeg arguments that add the caption files to an MP4 as switchable subtitle tracks (the picture and sound are copied as they are). */
+export function buildEmbedCaptionArgs(video: string, caps: Array<{ lang: string; file: string }>, out: string): string[] {
+  const args = ['-hide_banner', '-nostdin', '-y', '-i', video];
+  for (const c of caps) args.push('-i', c.file);
+  args.push('-map', '0:v', '-map', '0:a?');
+  caps.forEach((_, i) => args.push('-map', String(i + 1)));
+  args.push('-c', 'copy', '-c:s', 'mov_text');
+  caps.forEach((c, i) => args.push(`-metadata:s:s:${i}`, `language=${ISO3[c.lang.split(/[-_]/)[0].toLowerCase()] ?? 'und'}`));
+  args.push('-movflags', '+faststart', '-f', 'mp4', out);
+  return args;
+}
+
 /** Builds the yt-dlp argument array (never a shell string). */
 export function buildDownloadArgs(job: Job, template: string, infoJson?: string): string[] {
   const args = [
     ...commonArgs(),
     '--newline', '--continue', '--no-playlist', '--no-mtime',
-    '--concurrent-fragments', '8',
+    '--concurrent-fragments', String(config.fragments), // 8 on strong PCs, 4 on weak PCs and hosted servers (see profile.ts)
     '--http-chunk-size', '10M', // avoids per-connection throttling on large streams
     '--progress-template', 'download:__P__%(progress)j',
     '-o', template,
   ];
+  if (config.limits.maxFilesizeMb) args.push('--max-filesize', `${config.limits.maxFilesizeMb}M`); // hosted servers only
   if (config.useAria2c) args.push('--downloader', 'aria2c', '--downloader-args', 'aria2c:-x 16 -s 16 -k 1M');
 
   switch (job.format) {
@@ -633,12 +799,18 @@ export function buildDownloadArgs(job: Job, template: string, infoJson?: string)
       args.push('-f', f, '-S', s, '--merge-output-format', 'webm');
       break;
     }
+    case '3gp': {
+      // Only a small source is fetched (see gpSource), then converted to 3GP (see build3gpArgs).
+      const { f, s } = gpSource(job.res);
+      args.push('-f', f, '-S', s, '--merge-output-format', 'mkv');
+      break;
+    }
     case 'mp3':
-      // A chosen bitrate (YouTube's source is ~128-160 kbps, so higher values only make the file bigger).
-      args.push('-f', 'ba/b', '-x', '--audio-format', 'mp3', '--audio-quality', job.kbps ? `${Math.round(job.kbps)}K` : '0');
+      // Audio only: the audio stream alone is fetched, never a video. A chosen bitrate (YouTube's source is ~128-160 kbps, so higher values only make the file bigger).
+      args.push('-f', AUDIO_ONLY_MP3, '-x', '--audio-format', 'mp3', '--audio-quality', job.kbps ? `${Math.round(job.kbps)}K` : '0');
       break;
     case 'm4a':
-      args.push('-f', 'ba[ext=m4a]/ba/b', '-x', '--audio-format', 'm4a', '--audio-quality', '0');
+      args.push('-f', AUDIO_ONLY_M4A, '-x', '--audio-format', 'm4a', '--audio-quality', '0');
       break;
   }
   if (infoJson) args.push('--load-info-json', infoJson);
@@ -646,18 +818,62 @@ export function buildDownloadArgs(job: Job, template: string, infoJson?: string)
   return args;
 }
 
+/** ffmpeg arguments that turn a downloaded video into a 3GP file: MPEG-4 video in one of the three classic phone frames
+ *  (176x144, 320x240, VGA 640x480; the picture is fitted inside the frame with black bars, never stretched) plus AAC audio. */
+export function build3gpArgs(src: string, out: string, res: number | null, amr = false): string[] {
+  const g = gpSize(res);
+  const vf = `scale=${g.w}:${g.h}:force_original_aspect_ratio=decrease,pad=${g.w}:${g.h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=${g.fps}`;
+  // Keypad-phone friendly: 144p is H.263 (every 3GP phone plays it), the others MPEG-4 Simple Profile; no B-frames, modest bitrate and frame rate.
+  const video = g.res === 144 ? ['-c:v', 'h263'] : ['-c:v', 'mpeg4', '-bf', '0'];
+  // Audio: AMR-NB (8 kHz mono, what the oldest phones expect) when this ffmpeg can make it, otherwise low-rate mono AAC. VGA is for newer phones: stereo AAC.
+  const audio = g.res === 480 ? ['-c:a', 'aac', '-b:a', `${g.ak}k`, '-ac', '2', '-ar', '44100']
+    : amr ? ['-c:a', 'libopencore_amrnb', '-b:a', '12.2k', '-ac', '1', '-ar', '8000']
+      : ['-c:a', 'aac', '-b:a', `${g.ak}k`, '-ac', '1', '-ar', '32000'];
+  return [
+    '-hide_banner', '-nostdin', '-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0?', '-sn', '-dn',
+    '-vf', vf, ...video, '-b:v', `${g.vk}k`, '-maxrate', `${Math.round(g.vk * 1.3)}k`, '-bufsize', `${g.vk * 2}k`, '-pix_fmt', 'yuv420p',
+    ...audio, '-movflags', '+faststart', '-f', '3gp', out,
+  ];
+}
+
+let amrChecked: boolean | null = null;
+/** True when the bundled ffmpeg can encode AMR-NB audio (checked once). */
+export async function ffmpegHasAmr(): Promise<boolean> {
+  if (amrChecked !== null) return amrChecked;
+  if (!tools.ffmpeg) return false;
+  const r = await exec(tools.ffmpeg, ['-hide_banner', '-encoders'], 15_000);
+  amrChecked = r.code === 0 && /libopencore_amrnb/.test(r.stdout);
+  return amrChecked;
+}
+
+/** Runs ffmpeg (used for the 3GP conversion). Resolves with its exit code and the end of its messages. */
+export function spawnFfmpeg(args: string[], onStart: (p: ChildProcess) => void): Promise<{ code: number | null; stderr: string }> {
+  return new Promise((resolve) => {
+    if (!tools.ffmpeg) { resolve({ code: -1, stderr: 'ffmpeg not found' }); return; }
+    const p = spawn(tools.ffmpeg, args, { windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'ignore', 'pipe'] });
+    onStart(p);
+    let stderr = '';
+    p.stderr!.setEncoding('utf8');
+    p.stderr!.on('data', (c: string) => { stderr = (stderr + c).slice(-4000); });
+    p.on('error', (e) => resolve({ code: -1, stderr: String(e) }));
+    p.on('close', (code) => resolve({ code, stderr }));
+  });
+}
+
 export function spawnYtDlp(args: string[]): ChildProcess {
-  return spawn(tools.ytdlp, args, {
+  const p = spawn(tools.ytdlp, args, {
     windowsHide: true,
     detached: process.platform !== 'win32', // own process group so we can kill ffmpeg too
     env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  trackYtDlp(p);
+  return p;
 }
 
 /* ------------------------------ playlists ------------------------------ */
 
-export const PLAYLIST_MAX = 100;
+export const PLAYLIST_MAX = 100;   // hosted servers use config.limits.playlistMax (25)
 const plCache = new Map<string, { at: number; info: PlaylistInfo }>();
 
 interface RawPlaylist {
@@ -666,11 +882,11 @@ interface RawPlaylist {
 }
 
 /** Turns yt-dlp's flat playlist JSON into our shape. Skips deleted/private entries. */
-export function normalizePlaylist(raw: RawPlaylist, listId: string, url: string): PlaylistInfo {
+export function normalizePlaylist(raw: RawPlaylist, listId: string, url: string, max = PLAYLIST_MAX): PlaylistInfo {
   const entries = (raw.entries ?? [])
     .filter((e): e is NonNullable<typeof e> => !!e && typeof e.id === 'string' && /^[\w-]{11}$/.test(e.id))
     .filter((e) => !/^\[(deleted|private) video\]$/i.test(e.title ?? '') && !['private', 'needs_auth', 'premium_only'].includes(e.availability ?? ''))
-    .slice(0, PLAYLIST_MAX)
+    .slice(0, max)
     .map((e) => ({ id: e.id as string, title: (e.title ?? 'Video').slice(0, 300), duration: typeof e.duration === 'number' ? Math.round(e.duration) : null }));
   return {
     type: 'playlist', url, listId,
@@ -686,23 +902,25 @@ export function normalizePlaylist(raw: RawPlaylist, listId: string, url: string)
 export async function getPlaylistInfo(p: { id: string; url: string }): Promise<PlaylistInfo> {
   const hit = plCache.get(p.id);
   if (hit && Date.now() - hit.at < config.metaCacheMs) return hit.info;
-  const run = () => exec(tools.ytdlp, [...commonArgs(), '-J', '--flat-playlist', '--playlist-end', String(PLAYLIST_MAX), '--no-warnings', '--', p.url], 120_000);
+  const max = config.limits.playlistMax;
+  // The client is passed in, never written to the shared variable while a request is waiting: another lookup running at
+  // the same time would otherwise use a client that was only being tried here.
+  const run = (client: string | null) => exec(tools.ytdlp, [...commonArgs(client), '-J', '--flat-playlist', '--playlist-end', String(max), '--no-warnings', '--', p.url], 120_000);
   await toolsIdle();
-  let r = await run();
+  let r = await run(ytClient);
   if (r.code !== 0) {
     let err = explainError(r.stderr);
     for (const v of CLIENT_VARIANTS) {
       if (!((err.retryable || err.code === 'removed')) || v === ytClient) continue;
-      const prev = ytClient; ytClient = v;
-      r = await run();
-      if (r.code === 0) break;
-      ytClient = prev; err = explainError(r.stderr);
+      r = await run(v);
+      if (r.code === 0) { ytClient = v; break; }
+      err = explainError(r.stderr);
     }
     if (r.code !== 0) throw err;
   }
   let raw: RawPlaylist;
   try { raw = JSON.parse(r.stdout) as RawPlaylist; } catch { throw new YtError('Couldn’t read playlist.', 'parse', true); }
-  const info = normalizePlaylist(raw, p.id, p.url);
+  const info = normalizePlaylist(raw, p.id, p.url, max);
   if (info.count === 0) throw new YtError('Playlist is empty or private.', 'private', false);
   plCache.set(p.id, { at: Date.now(), info });
   if (plCache.size > 50) plCache.delete(plCache.keys().next().value as string);

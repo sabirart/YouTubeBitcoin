@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, m } from 'framer-motion';
 import { MonitorDown, X } from 'lucide-react';
 import { useStore } from '../store';
 import { IconButton } from './ui';
@@ -16,11 +16,28 @@ const STEPS = [
 ];
 
 /**
+ * Why a running app can still be unreachable from this page: the browser decides whether a website may talk to a program
+ * on the same computer. The message says what to click; it is shown always while waiting for an installed app and as soon
+ * as the browser reports the permission as blocked.
+ */
+function BrowserHint({ blocked }: { blocked: boolean }) {
+  return (
+    <p role="note" className={`mt-4 rounded-lg px-3 py-2 text-sm ${blocked ? 'bg-accent/10 text-ink' : 'bg-elevated text-muted'}`}>
+      {blocked ? 'Your browser is blocking this site from reaching the app on your computer. ' : 'App is open but not connecting? '}
+      Allow “Local network access” (also called “Apps on device”) for this site: click the lock icon next to the address,
+      open Site settings, set it to Allow, and reload this page. Chrome and Edge ask once; if you chose Block, change it
+      there. Browsers that do not offer this (for example Safari) cannot connect: use the app window itself, which works
+      without this website.
+    </p>
+  );
+}
+
+/**
  * Shown once per visit when a link is pasted and the desktop app is not running:
  * 'install' = never installed here, 'open' = installed before but not running right now.
  */
 export default function DesktopAppDialog() {
-  const { appPrompt, setAppPrompt, connectApp, analyze, url, toast } = useStore();
+  const { appPrompt, appBlocked, setAppPrompt, connectApp, analyze, url, toast } = useStore();
   const [agree, setAgree] = useState(false);
   const close = () => setAppPrompt(null);
 
@@ -44,10 +61,10 @@ export default function DesktopAppDialog() {
   return (
     <AnimatePresence>
       {appPrompt && (
-        <motion.div className="fixed inset-0 z-[60] grid place-items-center bg-black/50 p-3 sm:p-6"
+        <m.div className="fixed inset-0 z-[60] grid place-items-center bg-black/50 p-3 sm:p-6"
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}
           onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
-          <motion.div role="dialog" aria-modal="true" aria-labelledby="app-title"
+          <m.div role="dialog" aria-modal="true" aria-labelledby="app-title"
             initial={{ opacity: 0, y: 10, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 10, scale: 0.98 }}
             transition={{ duration: 0.18, ease: 'easeOut' }}
             className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-line/15 bg-surface shadow-xl">
@@ -64,6 +81,7 @@ export default function DesktopAppDialog() {
                   and keep it open.
                 </p>
                 <p className="mt-4 text-sm text-muted">Waiting for the app…</p>
+                <BrowserHint blocked={appBlocked} />
               </>
             ) : (
               <>
@@ -106,6 +124,7 @@ export default function DesktopAppDialog() {
                       <MonitorDown className="size-4" aria-hidden /> Download for Windows
                     </a>
                     <p className="mt-3 text-center text-xs text-muted">Already installed? Just open YouTubeBitcoin and keep it running.</p>
+                    {appBlocked && <BrowserHint blocked />}
                   </>
                 ) : (
                   <p className="mt-4 rounded-lg bg-elevated px-3 py-2 text-sm text-muted">The desktop app is for Windows for now. Open this page on a Windows computer to install it.</p>
@@ -113,8 +132,8 @@ export default function DesktopAppDialog() {
               </>
             )}
             </div>
-          </motion.div>
-        </motion.div>
+          </m.div>
+        </m.div>
       )}
     </AnimatePresence>
   );

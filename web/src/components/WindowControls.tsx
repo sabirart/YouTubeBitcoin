@@ -15,7 +15,7 @@ export default function WindowControls() {
   const app = window.desktopApp;
   if (!app) return null;
   return (
-    <div className="ml-1 flex items-center gap-0.5 border-l border-line/15 pl-2 sm:pl-3" role="group" aria-label="Window controls">
+    <div className="flex items-center gap-0.5" role="group" aria-label="Window controls">
       <button type="button" aria-label="Minimise" title="Minimise" onClick={app.minimize} className={`${base} hover:bg-line/10 hover:text-ink`}>
         <Minus className="size-4" aria-hidden />
       </button>

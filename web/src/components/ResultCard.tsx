@@ -1,98 +1,88 @@
 import { useStore } from '../store';
-import type { PlaylistInfo, VideoInfo } from '../types';
-import { formatApprox } from '../lib/utils';
-import { FORMAT_SHORT, isAudio, mp3Size, parseKey, pickQuality, qualitiesFor, resolveFormat, sizeKey } from '../lib/quality';
-import { Button, Card, Skeleton } from './ui';
+import type { PlaylistInfo, Result, VideoInfo } from '../types';
+import { formatApprox, formatDuration } from '../lib/utils';
+import { FORMAT_SHORT, isAudio, mp3Size, pickQuality, qualitiesFor, resolveFormat, sizeKey, wantFor } from '../lib/quality';
+import { Button, Skeleton } from './ui';
 
-// Idle, loading and result cards share this exact structure so they are always the same size:
-// media (16:9) + one row (title and channel on the left, download button on the right).
-export const MEDIA = 'aspect-video w-full overflow-hidden rounded-lg';
-export const ROW = 'h-[4.75rem]';
-export const CARD = 'flex flex-col gap-4 p-4 sm:p-5';
+const THUMB = 'aspect-video w-[8.375rem] shrink-0 overflow-hidden rounded-md bg-elevated';
 
-export function ResultSkeleton() {
+/** Loading placeholder with the same footprint as the preview. */
+export function PreviewSkeleton() {
   return (
-    <Card className={CARD} aria-busy="true" aria-label="Loading video details">
-      <Skeleton className={MEDIA} />
-      <div className={`${ROW} flex items-start justify-between gap-4`}>
-        <div className="min-w-0 flex-1 space-y-3">
-          <Skeleton className="h-5 w-4/5" />
-          <Skeleton className="h-4 w-1/3" />
-        </div>
-        <Skeleton className="h-12 w-28 shrink-0" />
+    <div className="flex items-center gap-4" aria-busy="true" aria-label="Loading video details">
+      <Skeleton className={THUMB} />
+      <div className="min-w-0 flex-1 space-y-3">
+        <Skeleton className="h-5 w-4/5" />
+        <Skeleton className="h-4 w-1/3" />
       </div>
-    </Card>
+    </div>
   );
 }
 
-/** Small pulsing bar shown where a number is still being worked out (instead of a made-up value). */
-const Placeholder = () => <span aria-hidden className="inline-block h-3 w-14 animate-pulse rounded bg-elevated align-middle" />;
+/** What was found: thumbnail, title, channel and duration (or the number of videos of a playlist). */
+export function PreviewCard({ info }: { info: Result }) {
+  const meta = info.type === 'video'
+    ? [info.channel, formatDuration(info.duration)].filter(Boolean).join(' · ')
+    : [info.channel, `${info.count} ${info.count === 1 ? 'video' : 'videos'}`].filter(Boolean).join(' · ');
+  return (
+    <div className="flex items-center gap-4 text-left">
+      <img src={info.thumbnail} alt="" className={`${THUMB} object-cover`} />
+      <div className="min-w-0 flex-1">
+        <h3 className="line-clamp-2 text-base font-semibold leading-snug">{info.title}</h3>
+        <p className="mt-1 truncate text-sm text-muted">{meta}</p>
+      </div>
+    </div>
+  );
+}
 
-export default function ResultCard({ info }: { info: VideoInfo }) {
-  const { prefs, start, starting, formats } = useStore();
+function videoDetail(info: VideoInfo, prefs: ReturnType<typeof useStore.getState>['prefs'], formats: ReturnType<typeof useStore.getState>['formats']) {
   const format = resolveFormat(info, prefs.format); // a format this video does not have falls back to one it has
   const audio = isAudio(format);
   const fmt = FORMAT_SHORT[format];
-
-  // What the card says is only what is really known. Until the real format list is here nothing about quality is claimed.
   const loading = formats === 'loading';
   const failed = formats === 'error';
-  const q = audio || formats !== 'ready' ? null : pickQuality(qualitiesFor(info, format), parseKey(prefs.quality));
+  const q = audio || formats !== 'ready' ? null : pickQuality(qualitiesFor(info, format), wantFor(format, prefs.quality));
   const unavailable = !audio && formats === 'ready' && !q;
   const canDownload = audio || !!q || loading;
-
   const est = audio
     ? (format === 'mp3' ? mp3Size(info.duration, prefs.kbps) : info.audio.m4a)
     : q?.sizes[sizeKey(format)] ?? null;
   const label = audio ? (format === 'mp3' ? `${fmt} ${prefs.kbps} kbps` : fmt) : q ? `${fmt} · ${q.label}` : fmt;
-  const sizeText = est ? ` · ${formatApprox(est)}` : '';
-  const detailText = unavailable ? 'No streams' : failed && !audio ? `${fmt} · Quality unavailable` : loading && !audio ? `${fmt} · ${parseKey(prefs.quality).res}p` : `${label}${sizeText}`;
-  const waitingForSize = loading && audio && !est;
-
-  return (
-    <Card className={CARD}>
-      <div className={`relative ${MEDIA}`}>
-        <img src={info.thumbnail} alt="" className="h-full w-full bg-elevated object-cover" />
-      </div>
-      <div className={`${ROW} flex items-start justify-between gap-4 text-left`}>
-        <div className="min-w-0 flex-1 overflow-hidden">
-          <h2 className="line-clamp-2 text-lg font-semibold leading-snug">{info.title}</h2>
-          <p className="mt-1 truncate text-sm text-muted" aria-live="polite">
-            {info.channel} · {detailText}{waitingForSize && <> · <Placeholder /></>}
-          </p>
-        </div>
-        <Button variant="primary" size="lg" onClick={() => void start()} loading={starting} disabled={!canDownload}
-          aria-label={canDownload ? `Download ${detailText}` : `Download not available: ${detailText}`}
-          className="shrink-0 px-5">
-          {!starting && 'Download'}
-        </Button>
-      </div>
-    </Card>
-  );
+  const detail = unavailable ? 'No streams' : failed && !audio ? `${fmt} · Quality unavailable` : loading && !audio ? `${fmt} · ${wantFor(format, prefs.quality).res}p` : label;
+  return { canDownload, est, detail };
 }
 
-export function PlaylistCard({ info }: { info: PlaylistInfo }) {
-  const { prefs, start, starting } = useStore();
-  const audio = isAudio(prefs.format);
-  const fmt = FORMAT_SHORT[prefs.format];
-  const label = audio ? (prefs.format === 'mp3' ? `${fmt} ${prefs.kbps} kbps` : fmt) : `${fmt} · up to ${parseKey(prefs.quality).res}p`;
-  const detail = `${info.count} ${info.count === 1 ? 'video' : 'videos'} · ${label}`;
+/** "Download · ≈ 436 MB". Only what is really known is promised: until the real quality list is here no size is shown. */
+export function DownloadButton({ onStarted }: { onStarted?: () => void }) {
+  const result = useStore((s) => s.result);
+  const prefs = useStore((s) => s.prefs);
+  const formats = useStore((s) => s.formats);
+  const starting = useStore((s) => s.starting);
+  const start = useStore((s) => s.start);
+
+  let canDownload = false;
+  let est: number | null = null;
+  let detail = '';
+  if (result?.type === 'video') ({ canDownload, est, detail } = videoDetail(result, prefs, formats));
+  else if (result?.type === 'playlist') {
+    const pl: PlaylistInfo = result;
+    canDownload = true;
+    detail = `${pl.count} ${pl.count === 1 ? 'video' : 'videos'} · ${FORMAT_SHORT[prefs.format]}`;
+  }
+
+  const go = async () => {
+    await start();
+    // A successful start clears the link box; a failure or "already downloading" keeps the preview, so the window stays open.
+    if (!useStore.getState().result) onStarted?.();
+  };
+
   return (
-    <Card className={CARD}>
-      <div className={`relative ${MEDIA}`}>
-        <img src={info.thumbnail} alt="" className="h-full w-full bg-elevated object-cover" />
-        <span className="absolute bottom-2 right-2 rounded bg-black/80 px-1.5 py-0.5 text-xs font-medium text-white">Playlist · {info.count}</span>
-      </div>
-      <div className={`${ROW} flex items-start justify-between gap-4 text-left`}>
-        <div className="min-w-0 flex-1 overflow-hidden">
-          <h2 className="line-clamp-2 text-lg font-semibold leading-snug">{info.title}</h2>
-          <p className="mt-1 truncate text-sm text-muted">{info.channel} · {detail}</p>
-        </div>
-        <Button variant="primary" size="lg" onClick={() => void start()} loading={starting}
-          aria-label={`Download ${detail}`} className="shrink-0 px-5">
-          {!starting && 'Download'}
-        </Button>
-      </div>
-    </Card>
+    <Button
+      type="button" variant="primary" size="lg" className="h-11 shrink-0 px-5 font-semibold"
+      loading={starting} disabled={!result || !canDownload} onClick={() => void go()}
+      aria-label={!result ? 'Download' : canDownload ? `Download ${detail}${est ? `, about ${formatApprox(est).replace('≈ ', '')}` : ''}` : `Download not available: ${detail}`}
+    >
+      {!starting && (est ? `Download · ${formatApprox(est)}` : 'Download')}
+    </Button>
   );
 }

@@ -20,6 +20,14 @@ export function openFile(file: string): void {
 
 /** Opens the folder and selects the file. */
 export function revealFile(file: string): void {
+  // Desktop app: ask the app itself (it is the window in front, so Explorer opens in front too instead of minimised).
+  if (typeof process.send === 'function' && process.env.DESKTOP_APP) {
+    try { process.send({ type: 'reveal', file }, (err) => { if (err) revealWithOs(file); }); return; } catch { /* fall back below */ }
+  }
+  revealWithOs(file);
+}
+
+function revealWithOs(file: string): void {
   if (process.platform === 'win32') launch('explorer.exe', [`/select,"${file}"`], true); // explorer needs this exact quoting
   else if (process.platform === 'darwin') launch('open', ['-R', file]);
   else launch('xdg-open', [path.dirname(file)]);

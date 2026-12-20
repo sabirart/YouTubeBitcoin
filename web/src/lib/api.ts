@@ -38,7 +38,10 @@ export const api = {
   resumeAll: () => req('/downloads/resume', { method: 'POST', body: '{}' }),
   saveToFolder: (id: string, again = false) => req<{ ok: true; name: string; folder: string }>(`/files/${id}/save`, { method: 'POST', body: JSON.stringify({ again }) }),
   saveExtension: () => req<{ ok: true; name: string; folder: string }>('/extension/save', { method: 'POST', body: '{}' }),
-  clearFinished: () => req('/downloads/clear-finished', { method: 'POST', body: '{}' }),
+  /** Removes every download in the queue (finished, failed, stopped, resumed, waiting or running). */
+  clearAll: () => req('/downloads/clear-all', { method: 'POST', body: '{}' }),
+  /** Makes an MP3 copy of a finished video file, next to the video. */
+  convertMp3: (id: string) => req<{ ok: true; name: string; folder: string }>(`/downloads/${id}/convert-mp3`, { method: 'POST', body: '{}' }),
   /** Plays the finished file in the computer's default player. */
   play: (id: string) => req(`/downloads/${id}/play`, { method: 'POST', body: '{}' }),
   /** Opens the file's folder with the file selected. */
@@ -49,6 +52,9 @@ export const api = {
   redownload: (id: string) => req<{ job: Job }>(`/downloads/${id}/redownload`, { method: 'POST', body: '{}' }),
 };
 
+/** The small thumbnail saved by the app on this computer (works with no internet), or null when there is no local app to ask. */
+export const thumbUrl = (videoId: string): string | null =>
+  base !== '' || ['localhost', '127.0.0.1'].includes(location.hostname) ? `${base}/api/thumbs/${videoId}?cid=${clientId()}` : null;
 export const fileUrl = (id: string) => `${base}/api/files/${id}?cid=${clientId()}`;
 export const extensionUrl = '/api/extension/download';
 export const eventsUrl = () => `${base}/api/events?cid=${clientId()}`;

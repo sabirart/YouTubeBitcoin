@@ -1,4 +1,4 @@
-import { motion } from 'framer-motion';
+import { m } from 'framer-motion';
 import { ArrowDown } from 'lucide-react';
 import { Card } from './ui';
 import { CARD, MEDIA, ROW } from './ResultCard';
@@ -18,7 +18,7 @@ export default function IdlePreview() {
       <div className={`${MEDIA} invisible`} />
       <div className={`${ROW} invisible`} />
 
-      <motion.div
+      <m.div
         className="absolute inset-0 grid place-items-center"
         initial={{ opacity: 0, scale: 0.96 }}
         animate={{ opacity: 1, scale: 1, transition: { duration: 0.45, delay: 0.1, ease: [0.22, 1, 0.36, 1] } }}
@@ -29,7 +29,7 @@ export default function IdlePreview() {
           <p className="mt-5 text-sm font-medium text-ink">Your video will appear here</p>
           <p className="mt-1 text-xs text-muted">Paste a YouTube link to get started</p>
         </div>
-      </motion.div>
+      </m.div>
     </Card>
   );
 }

@@ -29,6 +29,16 @@ services:
         value: --max-old-space-size=192
       - key: AUTO_UPDATE
         value: "1"
+      # Hosted limits (defaults shown): largest download, longest video, playlist size, free disk below which new downloads wait.
+      - key: MAX_FILESIZE_MB
+        value: "500"
+      - key: MAX_DURATION_MIN
+        value: "60"
+      - key: PLAYLIST_MAX
+        value: "25"
+      # Optional: a secret that unlocks the detailed /api/health (the public answer is just {"ok":true}). Generate a long random value.
+      - key: HEALTH_TOKEN
+        generateValue: true
       # Only needed if YouTube answers "Sign in to confirm you're not a bot" (see DEPLOY.md, step 5).
       # Add the cookies.txt as a Secret File named cookies.txt, then this path works.
       - key: COOKIES_FILE

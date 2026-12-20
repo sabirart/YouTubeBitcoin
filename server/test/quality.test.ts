@@ -194,3 +194,60 @@ test('without fit (the web app) an unavailable resolution is still an error', ()
   const info = buildVideoInfo(landscape, 'aaaaaaaaaaa');
   assert.throws(() => resolve(pendingJob({ fit: null, res: 480 }), info), /isn.t available/);
 });
+
+test('3GP sizes: a wish snaps to the largest frame at or below it, no wish is 240p', async () => {
+  const { gpSize, gpEstimate } = await import('../src/types.js');
+  assert.equal(gpSize(null).res, 240);
+  assert.equal(gpSize(1080).res, 480);   // VGA 640x480
+  assert.equal(gpSize(300).res, 240);
+  assert.equal(gpSize(100).res, 144);    // everything is bigger: the smallest
+  assert.equal(gpEstimate(100, 144), Math.round(100 * (100 + 32) * 125));
+  assert.equal(gpEstimate(null, 240), null);
+});
+
+test('3GP and audio downloads only fetch what they need', async () => {
+  const { gpSource, buildDownloadArgs } = await import('../src/ytdlp.js');
+  assert.ok(gpSource(480).f.startsWith('bv*[height<=?360]'));  // VGA needs a 360p source, not 480p
+  assert.ok(gpSource(240).f.startsWith('bv*[height<=?240]'));
+  assert.ok(gpSource(144).f.startsWith('bv*[height<=?144]'));
+  const job = { id: 'x', url: 'u', format: 'mp3', res: null, hfr: false, hdr: false, maxW: null, maxH: null, kbps: 192 } as unknown as Job;
+  const a = buildDownloadArgs(job, 'o', undefined);
+  assert.equal(a[a.indexOf('-f') + 1], 'ba/ba*[height<=?360]/wa*'); // audio stream only; with none, a small combined stream (never the best one)
+});
+
+test('3GP ffmpeg arguments fit the picture inside the frame and write a 3gp file', async () => {
+  const { build3gpArgs } = await import('../src/ytdlp.js');
+  const a = build3gpArgs('in.mkv', 'out.3gp', 480);
+  assert.ok(a.join(' ').includes('scale=640:480:force_original_aspect_ratio=decrease,pad=640:480'));
+  assert.equal(a[a.indexOf('-f') + 1], '3gp');
+  assert.equal(a.at(-1), 'out.3gp');
+});
+
+test('a video that only has one combined stream still offers audio', async () => {
+  const { buildVideoInfo } = await import('../src/ytdlp.js');
+  const info = buildVideoInfo({
+    title: 't', duration: 60,
+    formats: [{ format_id: '18', ext: 'mp4', vcodec: 'avc1.42001E', acodec: 'mp4a.40.2', height: 360, width: 640, format_note: '360p', tbr: 500 }],
+  } as never, 'abcdefghijk');
+  assert.equal(info.audio.available, true);
+});
+
+test('captions never go into the download itself (a caption error must not fail or retry a video)', async () => {
+  const { buildDownloadArgs } = await import('../src/ytdlp.js');
+  for (const f of ['mp4', 'mp4best', 'webm', '3gp', 'mp3', 'm4a']) {
+    const a = buildDownloadArgs({ id: 'x', url: 'u', format: f, res: 720, hfr: false, hdr: false, maxW: null, maxH: null, kbps: 192 } as unknown as Job, 'o', undefined);
+    assert.ok(!a.some((x) => /subs|sub-langs/.test(x)), f);
+  }
+});
+
+test('caption choice is small: English / Urdu / Hindi / Arabic first, never a flood of languages', async () => {
+  const { pickCaptionLangs, buildEmbedCaptionArgs } = await import('../src/ytdlp.js');
+  const many = Object.fromEntries(['ab', 'en', 'ur', 'hi', 'ar', 'fr', 'de', 'zh-Hans'].map((l) => [l, []]));
+  assert.deepEqual(pickCaptionLangs({ subtitles: many }), ['en', 'ur', 'hi']);
+  assert.deepEqual(pickCaptionLangs({ subtitles: { 'en-GB': [], fr: [] } }), ['en-GB']);
+  assert.deepEqual(pickCaptionLangs({ subtitles: { ab: [], fr: [] } }), ['ab']);
+  assert.deepEqual(pickCaptionLangs({ subtitles: {}, automatic_captions: { 'ur-orig': [], en: [] } }), ['ur-orig']);
+  assert.deepEqual(pickCaptionLangs({}), []);
+  const a = buildEmbedCaptionArgs('v.mp4', [{ lang: 'en', file: 'a.vtt' }, { lang: 'ur', file: 'b.vtt' }], 'o.mp4');
+  assert.ok(a.includes('mov_text') && a.includes('language=eng') && a.includes('language=urd'));
+});

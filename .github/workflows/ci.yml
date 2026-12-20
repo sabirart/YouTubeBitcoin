@@ -1,0 +1,76 @@
+# Runs on every push and pull request: typecheck, tests, build, security audit.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]   # the app is for Windows; the hosted server runs on Linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            web/package-lock.json
+            desktop/package-lock.json
+
+      - name: Install
+        shell: bash
+        run: |
+          npm ci --include=dev --prefix server
+          npm ci --include=dev --prefix web
+
+      - name: Typecheck (server and website)
+        shell: bash
+        run: |
+          npm run typecheck --prefix server
+          npm run typecheck --prefix web
+
+      - name: Tests (retry logic, URL and file name helpers, hosted limits, state saving, checksums, end-to-end with a fake yt-dlp)
+        shell: bash
+        run: npm test --prefix server
+
+      - name: Build website, server and the single-file server bundle
+        shell: bash
+        run: |
+          npm run build --prefix web
+          npm run build --prefix server
+          npm run bundle --prefix server
+
+      - name: Real yt-dlp folder-build install with checksum check (downloads ~40 MB from GitHub)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        env:
+          YTB_NETWORK_TESTS: "1"
+        run: npx tsx --test test/bin.network.test.ts
+        working-directory: server
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+      # Fails the build for any high or critical finding in a package that is installed with the app or used to build it.
+      - name: npm audit (server, website, desktop build tools)
+        run: |
+          npm audit --audit-level=high --prefix server
+          npm audit --audit-level=high --prefix web
+          npm audit --audit-level=high --prefix desktop

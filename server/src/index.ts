@@ -6,22 +6,19 @@ import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
-import { config } from './config.js';
+import { allowedHosts, config } from './config.js';
 import { log } from './log.js';
 import { DownloadManager, publicJob } from './downloads.js';
 import { HttpError, parseYouTubeUrl } from './validate.js';
+import { ramClassGb, usableMemoryBytes } from './profile.js';
 import { YtError, ensureTools, prepareCookies, getPlaylistInfo, getQuickInfo, getVideoInfo, tools, updateDue, updateYtDlp, warmUp } from './ytdlp.js';
 import { isAudio, type Format } from './types.js';
+import { thumbPath } from './thumbs.js';
 
 const DESKTOP_QUEUE = '00000000-0000-4000-8000-00000000d5c0';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const FORMATS = new Set<Format>(['mp4', 'mp4best', 'webm', 'mp3', 'm4a']);
-const MP3_KBPS = new Set([128, 192, 320]);
-const MIME: Record<string, string> = {
-  mp4: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska', mp3: 'audio/mpeg', m4a: 'audio/mp4',
-  opus: 'audio/ogg', ogg: 'audio/ogg', mov: 'video/quicktime', srt: 'text/plain; charset=utf-8',
-  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp',
-};
+const FORMATS = new Set<Format>(['mp4', 'mp4best', 'webm', '3gp', 'mp3', 'm4a']);
+const MP3_KBPS = new Set([128, 160, 192, 256, 320]);
 
 async function main() {
   await ensureTools();
@@ -37,6 +34,16 @@ async function main() {
 
   const app = Fastify({ logger: { level: 'warn' }, bodyLimit: 100_000, trustProxy: config.trustProxy });
 
+  // DNS-rebinding protection: a page on evil.example can point its own name at 127.0.0.1 and then call this server as
+  // "same origin". Such a request still carries the attacker's name in the Host header, so a server that runs on this
+  // computer answers only to its own names (with the real port). A hosted server is meant to be reached by any name.
+  if (!config.hosted) {
+    const hosts = allowedHosts();
+    app.addHook('onRequest', async (req) => {
+      if (!hosts.has(String(req.headers.host ?? '').toLowerCase())) throw new HttpError(403, 'Invalid host.');
+    });
+  }
+
   // The website (another origin) may talk to the desktop app on this computer. Chrome asks for this header on the
   // CORS preflight before it lets a public https page reach 127.0.0.1 ("Private Network Access").
   app.addHook('onRequest', async (req, reply) => {
@@ -51,10 +58,10 @@ async function main() {
     if (!origin) return; // not a browser cross-site request (the extension, curl)
     let sameHost = false;
     try { sameHost = new URL(origin).host === req.headers.host; } catch { /* malformed */ }
-    if (!sameHost && !config.corsOrigins.includes(origin)) throw new HttpError(403, 'This origin is not allowed.');
+    if (!sameHost && !config.corsOrigins.includes(origin) && !config.extensionOrigins.includes(origin)) throw new HttpError(403, 'This origin is not allowed.');
   });
 
-  await app.register(cors, { methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], origin: (origin, cb) => cb(null, !origin || config.corsOrigins.includes(origin)) });
+  await app.register(cors, { methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], origin: (origin, cb) => cb(null, !origin || config.corsOrigins.includes(origin) || config.extensionOrigins.includes(origin)) });
   await app.register(rateLimit, { max: 600, timeWindow: '1 minute' });
 
   app.addHook('onSend', async (_req, reply) => {
@@ -66,7 +73,7 @@ async function main() {
   app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
     const status = err.statusCode ?? 500;
     if (status >= 500 && !(err instanceof YtError)) app.log.error(err);
-    reply.status(status).send({ error: status < 500 || err instanceof YtError ? err.message : 'Something went wrong on the server.', ...(err instanceof YtError ? { code: err.code } : {}) });
+    reply.status(status).send({ error: status < 500 || err instanceof YtError || err instanceof HttpError ? err.message : 'Something went wrong on the server.', ...(err instanceof YtError ? { code: err.code } : {}) });
   });
 
   /* ---------- helpers ---------- */
@@ -145,7 +152,8 @@ async function main() {
 
   app.post('/api/downloads/pause', async (req) => ({ paused: dl.pauseAll(clientId(req)) }));
   app.post('/api/downloads/resume', async (req) => ({ resumed: dl.resumeAll(clientId(req)) }));
-  app.post('/api/downloads/clear-finished', async (req) => ({ cleared: await dl.clearFinished(clientId(req)) }));
+  /** Clear all: removes every download of this client (finished, failed, stopped, resumed, waiting or running). */
+  app.post('/api/downloads/clear-all', async (req) => ({ cleared: await dl.clearAll(clientId(req)) }));
 
   /** Retry a failed download: continues from the partial files, or starts again when nothing was downloaded. */
   app.post('/api/downloads/:id/retry', async (req) => ({ job: publicJob(dl.retry(idParam(req), clientId(req))) }));
@@ -156,15 +164,39 @@ async function main() {
   /** Opens the folder of the finished file with the file selected. */
   app.post('/api/downloads/:id/reveal', async (req) => { dl.reveal(idParam(req), clientId(req)); return { ok: true }; });
 
+  /** Makes an MP3 copy of a finished video file, saved next to the video. */
+  app.post('/api/downloads/:id/convert-mp3', async (req) => ({ ok: true, ...(await dl.convertToMp3(idParam(req), clientId(req))) }));
+
   /** Cancels a running download, or removes a finished/failed one. Deletes its files. */
   app.delete('/api/downloads/:id', async (req) => {
     await dl.remove(idParam(req), clientId(req));
     return { ok: true };
   });
 
-  app.get('/api/health', async () => ({ ok: true, ytdlp: tools.version, ffmpeg: !!tools.ffmpeg, active: dl.activeCount(), saveToFolder: config.saveToFolder, ...(config.desktop ? { app: 'YouTubeBitcoin-Desktop' } : {}), cookies: !!tools.cookies, cookiesProblem: tools.cookiesProblem || undefined, proxy: !!config.proxyUrl }));
+  app.get('/api/health', async (req) => {
+    // A hosted server tells the public nothing but "alive" (versions, cookie state and proxy use help an attacker). The owner
+    // can still see the details by sending the HEALTH_TOKEN (see DEPLOY.md).
+    if (config.hosted && !(config.healthToken && req.headers['x-health-token'] === config.healthToken)) return { ok: true };
+    return { ok: true, ytdlp: tools.version, ffmpeg: !!tools.ffmpeg, active: dl.activeCount(), saveToFolder: config.saveToFolder, ...(config.desktop ? { app: 'YouTubeBitcoin-Desktop' } : {}), cookies: !!tools.cookies, cookiesProblem: tools.cookiesProblem || undefined, proxy: !!config.proxyUrl };
+  });
+
+  /** The desktop app calls this once its window is on screen: yt-dlp is started once in the background so the first lookup is quick. */
+  app.post('/api/warm', async () => { warmUp(); return { ok: true }; });
 
   /* ---------- files ---------- */
+  // Small saved thumbnail of a video in this client's queue (shown when there is no internet). Needs the client id, like /api/files.
+  app.get('/api/thumbs/:videoId', async (req, reply) => {
+    const videoId = String((req.params as { videoId?: string }).videoId ?? '').replace(/\.jpg$/, '');
+    const file = thumbPath(videoId);
+    // Another website must not be able to probe which videos are in this queue: pictures go only to this app's own pages or an allowed website.
+    const site = req.headers['sec-fetch-site'];
+    let fromOk = !site || site === 'same-origin' || site === 'none';
+    if (!fromOk) { try { fromOk = config.corsOrigins.includes(new URL(String(req.headers.referer)).origin); } catch { /* no usable referer */ } }
+    if (!fromOk) throw new HttpError(403, 'Not allowed.');
+    if (!file || !dl.ownsVideo(videoId, clientId(req)) || !fs.existsSync(file)) throw new HttpError(404, 'No thumbnail.');
+    return reply.type('image/jpeg').header('Cache-Control', 'private, max-age=31536000, immutable').send(fs.createReadStream(file));
+  });
+
   app.get('/api/files/:id', async (req, reply) => {
     const id = idParam(req), owner = clientId(req);
     // The "completed" event can reach the browser a split second before the finished file is visible on disk
@@ -292,7 +324,7 @@ async function main() {
       cacheControl: false,
       etag: true,
       setHeaders: (res, filePath) => {
-        res.setHeader('Cache-Control', filePath.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache');
+        res.header('Cache-Control', filePath.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache');
       },
     });
     app.setNotFoundHandler((req, reply) => {
@@ -330,7 +362,10 @@ async function main() {
   await app.listen({ port: config.port, host: config.host });
   const url = `http://localhost:${config.port}`;
   log('info', `YouTubeBitcoin is running at ${url}`);
-  warmUp(); // the first real lookup should not pay for yt-dlp's cold start
+  // The first real lookup should not pay for yt-dlp's cold start, but warming up is only worth its RAM and CPU when someone is
+  // about to use it: the desktop app asks for it once its window is visible (POST /api/warm); any other local run does it at once
+  // on a PC with 8 GB or more; a hosted server skips it.
+  if (!config.desktop && !config.hosted && ramClassGb(usableMemoryBytes()) >= 8) warmUp();
 
   if (hasWeb && process.argv.includes('--open')) {
     const [cmd, args] =

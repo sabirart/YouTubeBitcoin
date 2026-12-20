@@ -1,6 +1,6 @@
 export type Status = 'queued' | 'fetching' | 'downloading' | 'merging' | 'paused' | 'completed' | 'failed';
 /** mp4 = H.264 (up to 1080p, plays everywhere); mp4best = best resolution in an MP4 file (VP9/AV1 above 1080p). */
-export type Format = 'mp4' | 'mp4best' | 'webm' | 'mp3' | 'm4a';
+export type Format = 'mp4' | 'mp4best' | 'webm' | '3gp' | 'mp3' | 'm4a';
 
 export interface Job {
   id: string; url: string; videoId: string; title: string; channel: string; thumbnail: string;

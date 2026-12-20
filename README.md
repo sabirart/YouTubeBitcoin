@@ -6,7 +6,7 @@ A clean YouTube downloader web app. No login, no accounts. Runs locally or on yo
 
 ## Quick start (Windows)
 
-1. Install **Node.js 20 or newer** from https://nodejs.org (one time).
+1. Install **Node.js 22 or newer** from https://nodejs.org (one time).
 2. Double-click **`start.bat`**.
 
 The first run installs everything, builds the UI, starts the server and opens **http://localhost:3001** in your browser. Later runs start in a few seconds.
@@ -17,7 +17,7 @@ Or by hand:
 
 ```bash
 npm install      # installs root, server and web packages
-npm start        # builds the UI, starts the server on http://localhost:3001
+npm start        # builds the UI/server only when they changed, then starts http://localhost:3001 (plain Node, 128 MB heap)
 ```
 
 ### Development mode (hot reload)
@@ -71,7 +71,9 @@ See **[DEPLOY.md](DEPLOY.md)** for a step-by-step guide to GitHub + Render (`ren
 | `PORT` | `3001` | Server port |
 | `HOST` | `127.0.0.1` | Bind address. Use `0.0.0.0` to open it to your network |
 | `TRUST_PROXY` | `0` | Set `1` when running behind a reverse proxy |
-| `MAX_CONCURRENT` | `3` | Downloads running at the same time (others wait) |
+| `MAX_CONCURRENT` | auto: `3` (`2` on PCs with under 8 GB RAM or under 4 CPU threads) | Downloads running at the same time (others wait) |
+| `DL_FRAGMENTS` | auto: `8` (`4` on weak PCs and hosted servers) | Parallel connections per download (yt-dlp `--concurrent-fragments`) |
+| `INFO_PARALLEL` | auto: `1` under 4 GB RAM, `2` under 8 GB, else `3` (`1` hosted) | Format lookups raced at the same time for one video |
 | `MAX_PER_CLIENT` | `100` | Pending downloads per visitor (playlists add many at once) |
 | `FILE_TTL_MINUTES` | `60` | Finished files are deleted after this time |
 | `SAVE_DIR` | `~/Downloads` | Folder where finished files are saved by the server (avoids download managers such as IDM) |
@@ -85,6 +87,10 @@ See **[DEPLOY.md](DEPLOY.md)** for a step-by-step guide to GitHub + Render (`ren
 | `USE_ARIA2C` | `0` | Set `1` to use aria2c (must be installed) |
 | `YTDLP_PATH`, `FFMPEG_PATH` | auto | Use specific binaries |
 | `CORS_ORIGINS` | localhost URLs | Comma-separated allowed origins |
+| `HEALTH_TOKEN` | none | Hosted only: send it as the `X-Health-Token` header to see the detailed `/api/health` (the public answer is `{"ok":true}`) |
+| `MAX_FILESIZE_MB`, `MAX_DURATION_MIN`, `PLAYLIST_MAX`, `MIN_FREE_DISK_MB` | `500`, `60`, `25`, `1024` | **Hosted only** (`HOST` not localhost): largest download, longest video, playlist size and the free disk space below which new downloads are refused. A PC running the app has no such limits |
+
+A server that runs on your own computer only answers requests whose `Host` header is `127.0.0.1`, `localhost` or `[::1]` with its own port.
 
 ## How it works
 
@@ -103,3 +109,15 @@ See **[DEPLOY.md](DEPLOY.md)** for a step-by-step guide to GitHub + Render (`ren
 * **Age-restricted, private, members-only, region-blocked videos** cannot be downloaded; a clear message is shown.
 * **Playlists**: paste a playlist link and every video (up to 100) is added to Downloads.
 * **Reset everything**: stop the server and delete `server/data`.
+
+
+## Tests and checks
+
+```
+npm run typecheck      # server + website
+npm test               # server tests (retry logic, URL/file name helpers, hosted limits, state saving, checksums, end-to-end with a fake yt-dlp)
+npm run audit:all      # npm audit (high and critical) for server, website and desktop build tools
+```
+GitHub runs the same on every push (`.github/workflows/ci.yml`).
+
+Licence: MIT (`LICENSE`). Bundled programs and their licences: `THIRD_PARTY_NOTICES.md`. Security notes: `SECURITY.md`.

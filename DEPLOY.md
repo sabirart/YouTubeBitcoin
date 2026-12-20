@@ -45,11 +45,11 @@ Start Command `npm run start:prod --prefix server`, Health Check Path `/api/heal
 
 * **Starter ($7/month)**: recommended. Always on, 0.5 CPU, 512 MB RAM.
 * **Free**: only for trying it. It sleeps after 15 idle minutes (about a minute to wake), has 0.1 CPU (merging video with audio is very slow), and Render may suspend free services that move a lot of data. Change `plan: starter` to `plan: free` in `render.yaml` if you still want it.
-* Very large videos (4K, long streams) can run out of the 512 MB memory. Keep `MAX_CONCURRENT` low.
+* Very large videos (4K, long streams) can run out of the 512 MB memory. Keep `MAX_CONCURRENT` low. A hosted server also refuses, with a clear message, downloads above `MAX_FILESIZE_MB` (500), videos longer than `MAX_DURATION_MIN` (60), playlists above `PLAYLIST_MAX` (25) videos, and new downloads when less than `MIN_FREE_DISK_MB` (1024) of disk is free. Raise them in the Render environment only if your plan can take it. People who need more use the free desktop app.
 
 ## 4. Check that it works (2 minutes)
 
-1. Open `https://YOUR-APP.onrender.com/api/health` → you should see `{"ok":true,"ytdlp":"…","ffmpeg":true,…,"saveToFolder":false}`.
+1. Open `https://YOUR-APP.onrender.com/api/health` → you should see `{"ok":true}`. (On a hosted server the public answer is deliberately minimal. To see the details used further below — yt-dlp version, `cookies`, `proxy` — add an environment variable `HEALTH_TOKEN` with a long random value and call the address with the header `X-Health-Token: <that value>`, for example `curl -H "X-Health-Token: …" https://YOUR-APP.onrender.com/api/health`.)
 2. Open the site. The top bar shows **Home**, **Extension** and **About**. Click Extension → Download: a zip downloads. Unzip it, load it in `chrome://extensions` (Developer mode → Load unpacked), open your site once, then try the Download button on a YouTube video.
 3. Paste a normal short YouTube link, wait for the card, press **Download**. When it reaches 100%, your **browser** downloads the file.
 4. Open **About** and refresh the page on it: it should stay on About.
@@ -66,17 +66,17 @@ This is YouTube refusing Render's data-center address. The practical fix is to g
 5. On Render: your service → **Environment → Secret Files → Add Secret File**, file name `cookies.txt`, paste the file contents, save.
 6. `COOKIES_FILE=/etc/secrets/cookies.txt` is already set by `render.yaml`. Render redeploys; the logs should show `YouTube cookies loaded`.
 
-After the redeploy open `/api/health`: it should now show `"cookies":true`. If it shows `false`, the secret file is missing or misnamed.
+After the redeploy call `/api/health` with your `X-Health-Token` (step 4): it should now show `"cookies":true`. If it shows `false`, the secret file is missing or misnamed.
 
 Cookies expire after a while; if the message comes back, repeat. This helps a lot but does not guarantee success, and YouTube can restrict an account whose cookies are used by a server (hence the throwaway account). If it still fails, the dependable alternative is running the app on your own computer, where it works with your own connection.
 
 ### Still blocked after fresh cookies? Use a proxy
 
-If `/api/health` shows `"cookies":true` and YouTube still refuses, Render's whole address range is being blocked and only a different exit address helps. Add a **residential or ISP proxy** from any proxy provider (paid) and set, in Render → Environment:
+If the detailed `/api/health` shows `"cookies":true` and YouTube still refuses, Render's whole address range is being blocked and only a different exit address helps. Add a **residential or ISP proxy** from any proxy provider (paid) and set, in Render → Environment:
 
 `PROXY_URL=http://USERNAME:PASSWORD@HOST:PORT`
 
-`/api/health` then shows `"proxy":true`. Check the provider's terms (many forbid video downloading) and expect data costs, because every download passes through the proxy.
+The detailed `/api/health` then shows `"proxy":true`. Check the provider's terms (many forbid video downloading) and expect data costs, because every download passes through the proxy.
 
 ## 6. Updating later
 

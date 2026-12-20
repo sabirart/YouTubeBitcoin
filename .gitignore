@@ -7,3 +7,4 @@ server/bin
 .DS_Store
 desktop/release
 desktop/bin
+server/bundle

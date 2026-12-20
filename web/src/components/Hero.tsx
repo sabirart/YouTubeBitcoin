@@ -1,12 +1,12 @@
 import { useEffect, useRef } from 'react';
 import { AlertCircle, ClipboardPaste, Link2, RefreshCw, X } from 'lucide-react';
 import { useStore } from '../store';
-import { looksLikeYouTube } from '../lib/utils';
-import { FORMAT_LABELS, MP3_BITRATES, PLAYLIST_CAPS, availableFormats, isAudio, parseKey, pickQuality, qualitiesFor, resolveFormat } from '../lib/quality';
+import { FORMAT_LABELS, MP3_BITRATES, PLAYLIST_CAPS, availableFormats, gpQualities, wantFor, isAudio, pickQuality, qualitiesFor, resolveFormat } from '../lib/quality';
 import type { Format } from '../types';
 import { Button, Checkbox, Select, Spinner } from './ui';
+import { DownloadButton, PreviewCard, PreviewSkeleton } from './ResultCard';
 
-const FORMATS: Format[] = ['mp4', 'mp4best', 'webm', 'mp3', 'm4a'];
+const FORMATS: Format[] = ['mp4', 'mp4best', 'webm', '3gp', 'mp3', 'm4a'];
 
 export default function Hero() {
   const { url, setUrl, analyze, analyzing, reset, toast, prefs, setPrefs, remember, setRemember, result, formats, addOpen, setAddOpen } = useStore();
@@ -18,13 +18,16 @@ export default function Hero() {
   const audio = isAudio(format);
 
   // Resolution dropdown: only real resolutions of THIS video, never a made-up list. Until they are known it is disabled.
-  const want = parseKey(prefs.quality);
+  const want = wantFor(format, prefs.quality);
   const loadingFormats = analyzing || (result?.type === 'video' && formats === 'loading');
   let resolution: { options: Array<{ value: string; label: string }>; value: string; disabled: boolean; loading: boolean };
   if (loadingFormats) {
     // Choosable right away: these are wishes until the real list replaces them.
-    const options = PLAYLIST_CAPS.map((c) => ({ value: c.key, label: `${c.res}p` }));
-    resolution = { options, value: String(want.res), disabled: false, loading: true };
+    const gp = format === '3gp';
+    const options = gp
+      ? [...gpQualities(null)].reverse().map((q) => ({ value: q.key, label: `${q.label} (${q.badge})` }))
+      : PLAYLIST_CAPS.map((c) => ({ value: c.key, label: `${c.res}p` }));
+    resolution = { options, value: gp ? pickQuality(gpQualities(null), want)!.key : String(want.res), disabled: false, loading: true };
   } else if (result?.type === 'video' && formats === 'ready') {
     const list = qualitiesFor(result, format);
     const picked = pickQuality(list, want);
@@ -32,8 +35,10 @@ export default function Hero() {
       ? { options: [...list].reverse().map((q) => ({ value: q.key, label: q.badge ? `${q.label} (${q.badge})` : q.label })), value: picked!.key, disabled: false, loading: false }
       : { options: [{ value: '', label: 'No streams for this format' }], value: '', disabled: true, loading: false };
   } else if (result?.type === 'playlist') {
-    const picked = pickQuality(PLAYLIST_CAPS, want)!;
-    resolution = { options: PLAYLIST_CAPS.map((c) => ({ value: c.key, label: c.label })), value: picked.key, disabled: false, loading: false };
+    const gp = format === '3gp';
+    const caps = gp ? gpQualities(null) : PLAYLIST_CAPS;
+    const picked = pickQuality(caps, want)!;
+    resolution = { options: (gp ? [...gpQualities(null)].reverse().map((q) => ({ value: q.key, label: `${q.label} (${q.badge})` })) : PLAYLIST_CAPS.map((c) => ({ value: c.key, label: c.label }))), value: picked.key, disabled: false, loading: false };
   } else if (result?.type === 'video') { // formats failed to load
     resolution = { options: [{ value: '', label: 'Unavailable' }], value: '', disabled: true, loading: false };
   } else {
@@ -83,40 +88,39 @@ export default function Hero() {
   };
 
   return (
-    <section aria-labelledby="hero-title" className="w-full text-left">
-      <h2 id="hero-title" className="text-3xl font-bold leading-[1.1] sm:text-4xl">
-        Download <span className="block">YouTube Videos</span>
-      </h2>
-      <p className="mt-3 text-sm text-muted sm:text-base">Paste a link, choose a format and download.</p>
-
-      <div className="relative mt-6 sm:mt-7">
-        <div className="relative flex items-center">
-          <Link2 className="pointer-events-none absolute left-3.5 size-[18px] text-muted" aria-hidden />
-          <input
-            ref={inputRef}
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            inputMode="url" autoComplete="off" spellCheck={false}
-            placeholder="Paste a YouTube link here"
-            aria-label="YouTube link"
-            className="h-11 w-full rounded-lg text-base border border-line/15 bg-surface pl-11 pr-24 text-left outline-none transition-colors placeholder:text-muted/70 focus:border-line/30"
-          />
-          <div className="absolute right-1.5 flex items-center gap-1">
-            {analyzing && <Spinner className="mr-1 text-muted" />}
-            {url ? (
-              <button type="button" onClick={() => { reset(); inputRef.current?.focus(); }} aria-label="Clear link"
-                className="grid size-8 place-items-center rounded-lg text-muted hover:bg-line/10 hover:text-ink">
-                <X className="size-4" />
-              </button>
-            ) : (
-              <button type="button" onClick={pasteFromClipboard} aria-label="Paste from clipboard"
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-muted hover:bg-line/10 hover:text-ink">
-                <ClipboardPaste className="size-4" aria-hidden /> Paste
-              </button>
-            )}
-          </div>
+    <div className="w-full text-left">
+      <div className="relative flex items-center">
+        <Link2 className="pointer-events-none absolute left-3.5 size-[18px] text-muted" aria-hidden />
+        <input
+          ref={inputRef}
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          inputMode="url" autoComplete="off" spellCheck={false}
+          placeholder="Paste a YouTube link here"
+          aria-label="YouTube link"
+          className="h-11 w-full rounded-md border border-line/15 border-b-line/40 bg-line/[0.03] pl-11 pr-24 text-left text-base outline-none transition-colors placeholder:text-muted/70 focus:border-accent focus:border-b-accent [&:focus-visible]:outline-none"
+        />
+        <div className="absolute right-1.5 flex items-center gap-1">
+          {analyzing && <Spinner className="mr-1 text-muted" />}
+          {url ? (
+            <button type="button" onClick={() => { reset(); inputRef.current?.focus(); }} aria-label="Clear link"
+              className="grid size-8 place-items-center rounded-md text-muted hover:bg-line/10 hover:text-ink">
+              <X className="size-4" />
+            </button>
+          ) : (
+            <button type="button" onClick={pasteFromClipboard} aria-label="Paste from clipboard"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium text-muted hover:bg-line/10 hover:text-ink">
+              <ClipboardPaste className="size-4" aria-hidden /> Paste
+            </button>
+          )}
         </div>
       </div>
+
+      {(analyzing || result) && (
+        <div className="mt-4" aria-live="polite">
+          {analyzing ? <PreviewSkeleton /> : result ? <PreviewCard info={result} /> : null}
+        </div>
+      )}
 
       <div className="mt-4 grid grid-cols-2 gap-3">
         <Select label="Format" value={format} loading={video?.detailed === false && formats === 'loading'} onChange={(e) => setPrefs({ format: e.target.value as Format })}>
@@ -140,10 +144,11 @@ export default function Hero() {
         )}
       </div>
       <FormatNotice />
-      <div className="mt-4 flex justify-start">
-        <Checkbox checked={remember} onChange={setRemember} label="Use these settings for every download" />
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <Checkbox checked={remember} onChange={setRemember} label="Use for every download" />
+        <DownloadButton onStarted={() => setAddOpen(false)} />
       </div>
-    </section>
+    </div>
   );
 }
 
@@ -154,9 +159,20 @@ function FormatNotice() {
   const format = resolveFormat(result, prefs.format);
   if (isAudio(format)) return null;
 
+  // Only a few low qualities came back (YouTube is throttling): say so, because WebM and the higher resolutions are missing.
+  if (formats === 'ready' && result.limited) {
+    return (
+      <div className="mt-3 flex items-center gap-2 whitespace-nowrap rounded-md border border-line/15 bg-line/[0.04] py-1 pl-2.5 pr-1 text-xs text-muted">
+        <AlertCircle className="size-3.5 shrink-0" aria-hidden />
+        <span className="min-w-0 flex-1 truncate">Only some formats were found</span>
+        <Button size="sm" className="!h-6 shrink-0 !gap-1 !px-2 !text-xs" onClick={() => void retryFormats()}><RefreshCw className="size-3" aria-hidden /> Retry</Button>
+      </div>
+    );
+  }
+
   if (formats === 'error') {
     return (
-      <div role="alert" className="mt-3 flex items-center gap-2 whitespace-nowrap rounded-lg border border-red-500/30 bg-red-500/10 py-1 pl-2.5 pr-1 text-xs text-red-700 dark:text-red-300">
+      <div role="alert" className="mt-3 flex items-center gap-2 whitespace-nowrap rounded-md border border-red-500/30 bg-red-500/10 py-1 pl-2.5 pr-1 text-xs text-red-700 dark:text-red-300">
         <AlertCircle className="size-3.5 shrink-0" aria-hidden />
         <span className="min-w-0 flex-1 truncate" title={formatsError ?? undefined}>Couldn’t load qualities{formatsError ? ` · ${formatsError}` : ''}</span>
         <Button size="sm" className="!h-6 shrink-0 !gap-1 !px-2 !text-xs" onClick={() => void retryFormats()}><RefreshCw className="size-3" aria-hidden /> Retry</Button>

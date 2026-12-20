@@ -1,14 +1,14 @@
 import { Children, isValidElement, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ButtonHTMLAttributes, KeyboardEvent, ReactNode } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, m } from 'framer-motion';
 import { Check, ChevronDown } from 'lucide-react';
 import { cn } from '../lib/utils';
 
 type Variant = 'primary' | 'secondary' | 'ghost';
 const variants: Record<Variant, string> = {
-  primary: 'bg-accent text-white hover:bg-accent/90',
-  secondary: 'border border-line/15 text-ink hover:border-line/30',
+  primary: 'bg-accent text-white hover:bg-accent/90 active:bg-accent/80',
+  secondary: 'border border-line/15 bg-surface text-ink hover:bg-line/5 active:bg-line/10',
   ghost: 'text-muted hover:text-ink hover:bg-line/10',
 };
 
@@ -23,7 +23,7 @@ export function Button({ variant = 'secondary', size = 'md', loading, className,
   return (
     <button
       disabled={disabled || loading}
-      className={cn('inline-flex select-none items-center justify-center rounded-lg font-medium transition-colors disabled:pointer-events-none disabled:opacity-50', sizes[size], variants[variant], className)}
+      className={cn('inline-flex select-none items-center justify-center rounded-md font-medium transition-colors disabled:pointer-events-none disabled:opacity-50', sizes[size], variants[variant], className)}
       {...rest}
     >
       {loading && <Spinner />}
@@ -36,6 +36,7 @@ export function IconButton({ label, className, children, ...rest }: ButtonHTMLAt
   return (
     <button
       aria-label={label}
+      data-tip={label}
       className={cn('inline-grid size-10 place-items-center rounded-lg text-muted transition-colors hover:text-ink disabled:opacity-40', className)}
       {...rest}
     >
@@ -142,7 +143,7 @@ export function Select({ label, className, children, loading, value, onChange, d
           ref={trigger} type="button" disabled={disabled} aria-busy={loading || undefined}
           aria-haspopup="listbox" aria-expanded={open} aria-labelledby={`${id}-label ${id}-value`}
           onClick={() => (open ? setOpen(false) : openList())} onKeyDown={onKeyDown}
-          className={cn('flex h-11 w-full min-w-0 cursor-pointer items-center rounded-lg border border-line/15 bg-surface pl-3 pr-10 text-left text-sm text-ink outline-none transition-colors hover:border-line/30 disabled:cursor-not-allowed disabled:opacity-50', loading && 'pr-16', className)}
+          className={cn('flex h-10 w-full min-w-0 cursor-pointer items-center rounded-md border border-line/15 border-b-line/40 bg-surface pl-3 pr-10 text-left text-sm text-ink outline-none transition-colors hover:border-line/30 disabled:cursor-not-allowed disabled:opacity-50', loading && 'pr-16', className)}
         >
           <span id={`${id}-value`} className="truncate">{shown}</span>
         </button>
@@ -151,23 +152,23 @@ export function Select({ label, className, children, loading, value, onChange, d
         {createPortal(
           <AnimatePresence>
             {open && pos && (
-              <motion.ul
+              <m.ul
                 ref={list} role="listbox" aria-labelledby={`${id}-label`}
                 initial={{ opacity: 0, y: pos.up ? 4 : -4, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: pos.up ? 4 : -4, scale: 0.98 }} transition={{ duration: 0.14, ease: 'easeOut' }}
                 style={{ position: 'fixed', left: pos.left, minWidth: pos.width, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxHeight, transformOrigin: pos.up ? 'bottom' : 'top' }}
-                className="scroll-thin z-[60] w-max max-w-[22rem] overflow-y-auto rounded-xl border border-line/15 bg-surface p-1 shadow-xl shadow-black/20"
+                className="scroll-thin z-[60] w-max max-w-[22rem] overflow-y-auto rounded-lg border border-line/15 bg-surface p-1 shadow-xl shadow-black/20"
               >
                 {options.map((o, i) => (
                   <li
                     key={o.value} role="option" aria-selected={i === current}
                     onMouseEnter={() => setActive(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => choose(o.value)}
-                    className={cn('flex cursor-pointer items-center justify-between gap-4 rounded-lg px-3 py-2 text-sm text-ink', i === active && 'bg-line/10')}
+                    className={cn('flex cursor-pointer items-center justify-between gap-4 rounded-md px-3 py-2 text-sm text-ink', i === active && 'bg-line/10')}
                   >
                     <span className="whitespace-nowrap">{o.label}</span>
                     {i === current && <Check aria-hidden className="size-4 shrink-0 text-muted" />}
                   </li>
                 ))}
-              </motion.ul>
+              </m.ul>
             )}
           </AnimatePresence>,
           document.body,

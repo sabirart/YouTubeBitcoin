@@ -1,7 +1,24 @@
 // Shared server-side types.
 export type Status = 'queued' | 'fetching' | 'downloading' | 'merging' | 'paused' | 'completed' | 'failed';
 /** mp4 = H.264 only (plays everywhere, up to 1080p); mp4best = best resolution in an MP4 file (may be VP9/AV1 above 1080p). */
-export type Format = 'mp4' | 'mp4best' | 'webm' | 'mp3' | 'm4a';
+export type Format = 'mp4' | 'mp4best' | 'webm' | '3gp' | 'mp3' | 'm4a';
+
+/** 3GP: small phone-sized video. The picture is always one of these three frames (res = the label number below). */
+export const GP_SIZES = [
+  { res: 144, label: '144p', w: 176, h: 144, fps: 15, vk: 100, ak: 32 },   // QCIF: the oldest phones
+  { res: 240, label: '240p', w: 320, h: 240, fps: 15, vk: 250, ak: 32 },   // QVGA: what most keypad phones play (the default)
+  { res: 480, label: 'VGA', w: 640, h: 480, fps: 24, vk: 800, ak: 96 },
+] as const;
+/** The 3GP size for a wish: the largest at or below it (or the smallest when all are bigger); no wish = 240p. */
+export function gpSize(res: number | null | undefined): (typeof GP_SIZES)[number] {
+  if (!res) return GP_SIZES[1];
+  return [...GP_SIZES].reverse().find((s) => s.res <= res) ?? GP_SIZES[0];
+}
+/** Estimated file size of a 3GP video (bytes). */
+export const gpEstimate = (duration: number | null, res: number): number | null => {
+  const s = gpSize(res);
+  return duration ? Math.round(duration * (s.vk + s.ak) * 125) : null;
+};
 export const isAudio = (f: Format): boolean => f === 'mp3' || f === 'm4a';
 
 export interface Job {

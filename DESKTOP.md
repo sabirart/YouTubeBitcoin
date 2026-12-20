@@ -9,10 +9,10 @@ When YouTube blocks the website's server, the website shows a popup (terms + **D
 ## The installer is fully self-contained
 
 The user needs **nothing** installed (no Node.js, Python, yt-dlp or ffmpeg). The installer contains the app, its own
-runtime, `yt-dlp.exe` and `ffmpeg.exe`. The build **stops with a clear message** if any part is missing, so a
+runtime, the official folder build of yt-dlp (`yt-dlp.exe` + `_internal`, starts instantly) and `ffmpeg.exe`. The download engine is one bundled file (`server/index.mjs`) instead of thousands of `node_modules` files. The build **stops with a clear message** if any part is missing, so a
 broken installer can no longer be produced.
 
-**Build it on your own PC:** double-click `build-installer.bat` (needs Node.js on *your* PC only). The result is
+**Build it on your own PC:** double-click `build-installer.bat` (needs Node.js 22 or newer on *your* PC only). The result is
 `desktop\release\YouTubeBitcoin-Setup.exe`.
 
 ## One-time: the repository must be public
@@ -31,8 +31,14 @@ GitHub only lets everyone download release files from a **public** repository
   popup says "Open the desktop app" instead. It shows once per visit and closes by itself when the app is found.
 * The app only accepts requests from your website. The address is set at the top of `desktop/main.js`
   (`https://youtubebitcoin.onrender.com`). If you add a custom domain, change it there and release a new version.
-* Chrome may ask the visitor once to allow "access to devices on your local network". They must click **Allow**.
-  Safari and Firefox on other systems are not supported (the app is Windows only anyway).
+* Chrome and Edge ask the visitor once to allow "Local network access" (also shown as "Apps on device"). They must click
+  **Allow**. If they chose Block, the popup now says so and explains where to change it (lock icon → Site settings). Firefox
+  is adding or changing the same kind of permission and tracking-protection rules can also block it; Safari does not allow
+  an https page to reach `http://127.0.0.1` at all. In every case where the page cannot connect, the popup tells the visitor
+  what to click, and the app window itself always works without the website.
+* **Please test once by hand** on the browser versions you care about (current Chrome, Edge, Firefox): open the website, with
+  the app running, and check that the popup closes by itself. Browsers change this behaviour often, and it cannot be
+  tested from code alone.
 
 ## Build and publish the installer
 
@@ -70,5 +76,13 @@ when they start and update themselves.
 ```
 cd server && npm ci && npm run build
 cd ../web && npm ci && npm run build
-cd ../desktop && npm install && npm start
+cd ../desktop && npm install && npm start     # runs the compiled server next to the app
 ```
+
+## Signing, updates and trust
+See `SECURITY.md`: turn on 2FA for the GitHub account, protect `v*` tags, and (optionally) add a code-signing certificate as the
+secrets `CSC_LINK` / `CSC_KEY_PASSWORD` so Windows shows your name instead of "unknown publisher". Without it the installer
+is unsigned. Every release also prints the installer's SHA-256 in the workflow summary.
+
+## Log file
+`%APPDATA%\YouTubeBitcoin\server.log` is capped: at 2 MB it becomes `server.log.1` (then `.2`), older text is deleted.
